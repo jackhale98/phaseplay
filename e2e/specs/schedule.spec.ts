@@ -416,3 +416,42 @@ test('phone screens and the new-game form never pan sideways', async ({ page, te
     expect(await wide(), kind).toEqual({ page: 0, sheet: 0 });
   }
 });
+
+test('a delete reaches everyone even if the app is closed straight after', async ({
+  page,
+  team,
+}) => {
+  const eventId = await addEvent(team, {
+    title: 'Pub quiz',
+    type: 'social',
+    startsAt: Date.now() + 5 * DAY,
+  });
+  const pip = await team.join('player', 'Pip Player');
+  await openTeam(pip.page, team.teamId, '/schedule');
+  await expect(pip.page.getByRole('link', { name: /Pub quiz/ })).toBeVisible();
+
+  // The coach deletes it and closes the app inside the 5-second undo window.
+  await openTeam(page, team.teamId, `/events/${eventId}`);
+  await expect(page.getByText('All changes saved').first()).toBeAttached();
+  await page.getByRole('button', { name: 'Delete' }).click();
+  await expect(page).toHaveURL(/\/schedule/);
+  await page.close();
+
+  // It still reaches the server (it was stored, not held in the closed page)…
+  const ctx = team.owner.context;
+  const again = await ctx.newPage();
+  await openTeam(again, team.teamId, '/schedule');
+  await expect
+    .poll(
+      async () => {
+        const r = await ctx.request.get(`/api/v1/teams/${team.teamId}/sync?since=0&caps=proposals`);
+        const body = (await r.json()) as { events: { id: string }[] };
+        return body.events.some((x) => x.id === eventId);
+      },
+      { timeout: 15_000 },
+    )
+    .toBe(false);
+  // …and leaves the player's phone on their next sync.
+  await pip.page.reload();
+  await expect(pip.page.getByRole('link', { name: /Pub quiz/ })).toHaveCount(0);
+});

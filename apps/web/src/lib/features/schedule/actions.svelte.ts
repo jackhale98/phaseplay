@@ -221,52 +221,56 @@ export async function setCancelled(e: TeamEvent, cancelled: boolean) {
 
 /**
  * Deleting an event, or dropping a proposal, can't be reversed on the server (and tells people),
- * so the request is held for the 5-second undo window. Meanwhile the event is hidden locally.
- * Leaving the page commits straight away.
+ * so there's a 5-second undo window. The request is stored in the outbox straight away, due after
+ * the window: closing or backgrounding the app can't lose it (it used to live only in this page's
+ * memory, so a delete made just before switching apps never reached the server). Undo takes it
+ * back out of the outbox; going to the background sends it at once.
  */
+const UNDO_MS = 5000;
 class PendingDeletes {
   ids = $state<string[]>([]);
-  private timers = new Map<string, ReturnType<typeof setTimeout>>();
-  private drops = new Set<string>();
 
   hidden = (id: string) => this.ids.includes(id);
 
   /** "Not going ahead": the proposal disappears now; the drop is sent after the undo window. */
   drop(e: TeamEvent) {
-    this.drops.add(e.id);
-    this.remove(e, `Dropped ${e.title}. Everyone who answered will hear.`);
+    void this.hold(e, `Dropped ${e.title}. Everyone who answered will hear.`, () =>
+      dropProposal(e.id, UNDO_MS),
+    );
   }
 
   remove(e: TeamEvent, message = `Deleted ${e.title}`) {
-    this.ids = [...this.ids, e.id];
-    const commit = () => void this.commit(e.id);
-    this.timers.set(e.id, setTimeout(commit, 5000));
-    addEventListener('pagehide', commit, { once: true });
-    toasts.undo(message, () => {
-      clearTimeout(this.timers.get(e.id));
-      this.timers.delete(e.id);
-      this.drops.delete(e.id);
-      removeEventListener('pagehide', commit);
-      this.ids = this.ids.filter((x) => x !== e.id);
-    });
+    void this.hold(e, message, () =>
+      app.mutate({
+        method: 'DELETE',
+        path: teamPath(`/events/${e.id}`),
+        label: 'Delete event',
+        optimistic: [{ op: 'delete', entity: 'events', key: e.id }],
+        delayMs: UNDO_MS,
+      }),
+    );
   }
 
-  private async commit(id: string) {
-    if (!this.timers.has(id)) return;
-    clearTimeout(this.timers.get(id));
-    this.timers.delete(id);
-    if (this.drops.delete(id)) {
-      await dropProposal(id);
-      this.ids = this.ids.filter((x) => x !== id);
-      return;
-    }
-    await app.mutate({
-      method: 'DELETE',
-      path: teamPath(`/events/${id}`),
-      label: 'Delete event',
-      optimistic: [{ op: 'delete', entity: 'events', key: id }],
+  private async hold(e: TeamEvent, message: string, queue: () => Promise<string | undefined>) {
+    this.ids = [...this.ids, e.id];
+    const entryId = await queue();
+    const sendNow = () => {
+      if (document.visibilityState === 'hidden') void app.flushNow();
+    };
+    addEventListener('visibilitychange', sendNow);
+    const done = () => {
+      removeEventListener('visibilitychange', sendNow);
+      this.ids = this.ids.filter((x) => x !== e.id);
+    };
+    setTimeout(done, UNDO_MS + 1000);
+    toasts.undo(message, async () => {
+      // Demo (nothing queued) or already sent: say so rather than pretend.
+      if (!entryId || !(await app.cancel(entryId))) {
+        toasts.error("Too late to undo: it's already been sent.");
+        return;
+      }
+      done();
     });
-    this.ids = this.ids.filter((x) => x !== id);
   }
 }
 export const pendingDeletes = new PendingDeletes();

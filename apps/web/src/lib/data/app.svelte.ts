@@ -388,10 +388,15 @@ class AppState {
     entry: Omit<OutboxEntry, 'createdAt' | 'attempts' | 'nextAt' | 'teamId' | 'id'> & {
       teamId?: string;
       id?: string;
+      /** Hold the request this long before sending (an undo window). It's stored straight away,
+       *  so closing the app can't lose it; `cancel(id)` takes it back. */
+      delayMs?: number;
     },
-  ) {
+  ): Promise<string | undefined> {
     // Callers often pass component state ($state proxies), which IndexedDB can't clone: store plain
     // data. (This crashed saving a member's positions after the request had gone out.)
+    const delayMs = entry.delayMs ?? 0;
+    delete (entry as { delayMs?: number }).delayMs;
     entry = $state.snapshot(entry) as typeof entry;
     const teamId = entry.teamId ?? this.teamId;
     if (!teamId) throw new Error('No team selected');
@@ -421,7 +426,7 @@ class AppState {
       teamId,
       createdAt: Date.now(),
       attempts: 0,
-      nextAt: 0,
+      nextAt: delayMs > 0 ? Date.now() + delayMs : 0,
     };
     if (this.snap && this.snap.teamId === teamId && full.optimistic)
       this.snap = applyOps(this.snap, full.optimistic);
@@ -430,11 +435,12 @@ class AppState {
     } catch {
       // No IndexedDB (private mode): send directly.
       await this.send(full);
-      return;
+      return full.id;
     }
     this.pending++;
     this.status = this.online ? 'pending' : 'offline';
     void this.flush();
+    return full.id;
   }
 
   /** Remove a queued entry that hasn't been sent yet (instant undo). Returns true if it was found. */
@@ -450,6 +456,17 @@ class AppState {
       if (cached) this.snap = await this.withPending(cached);
     }
     return true;
+  }
+
+  /** Send held (undo-window) entries now, e.g. when the app goes to the background. */
+  async flushNow() {
+    const d = await db().catch(() => null);
+    if (!d) return;
+    const now = Date.now();
+    for (const e of await d.getAll('outbox'))
+      if (e.attempts === 0 && e.nextAt > now && e.seq !== undefined)
+        await d.put('outbox', { ...e, nextAt: 0 });
+    await this.flush();
   }
 
   async flush() {

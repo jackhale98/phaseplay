@@ -124,12 +124,13 @@ export async function confirmProposal(
  * Not going ahead: hidden everywhere, and people who answered are told. Screens go through
  * `pendingDeletes.drop` (actions.svelte.ts) for the undo window; this sends it.
  */
-export async function dropProposal(id: string) {
-  await app.mutate({
+export async function dropProposal(id: string, delayMs = 0) {
+  return app.mutate({
     method: 'POST',
     path: teamPath(`/events/${id}/drop`),
     body: {},
     label: 'Drop proposal',
+    delayMs,
     optimistic: [
       {
         op: 'patch',
