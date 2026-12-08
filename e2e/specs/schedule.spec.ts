@@ -487,6 +487,7 @@ test("a captain sees who's in like a coach, but can't change other people's repl
   await openTeam(cap.page, team.teamId, `/events/${eventId}`);
   await expect(cap.page.getByText('Pat Prop').first()).toBeVisible();
   await expect(cap.page.getByRole('button', { name: /Pat Prop.*Change reply/ })).toHaveCount(0);
+  await expect(cap.page.getByText('Tap a name to reply for them.')).toHaveCount(0);
   await axe(cap.page);
 
   // Coach: can tap a name to reply on their behalf.

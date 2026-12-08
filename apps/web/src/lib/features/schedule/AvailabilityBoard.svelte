@@ -145,7 +145,7 @@
     {/each}
   </div>
   <p class="subtle foot">
-    Tap a name to reply for them. Notes are only shown to coaches and managers.
+    {#if canSet}Tap a name to reply for them.{/if} Notes are only shown to coaches and managers.
   </p>
 </section>
 
