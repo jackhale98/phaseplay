@@ -455,3 +455,41 @@ test('a delete reaches everyone even if the app is closed straight after', async
   await pip.page.reload();
   await expect(pip.page.getByRole('link', { name: /Pub quiz/ })).toHaveCount(0);
 });
+
+test("a captain sees who's in like a coach, but can't change other people's replies", async ({
+  page,
+  team,
+  axe,
+}) => {
+  const eventId = await addEvent(team, {
+    title: 'Thursday training',
+    startsAt: Date.now() + 2 * DAY,
+  });
+  const cap = await team.join('player', 'Cara Captain', [9]);
+  const pat = await team.join('player', 'Pat Prop', [1]);
+  // A Captain team role with "See who's available".
+  const roleId = uuid();
+  await team.post(
+    `/teams/:teamId/roles/${roleId}`,
+    { name: 'Captain', color: '#f2c230', permissions: ['availability.view'] },
+    'PUT',
+  );
+  await team.post(`/teams/:teamId/members/${cap.memberId}`, { roleIds: [roleId] }, 'PATCH');
+  await team.post(
+    `/teams/:teamId/events/${eventId}/rsvps/${pat.memberId}`,
+    { status: 'yes', note: null },
+    'PUT',
+  );
+
+  // Captain: the same Who's in card on Home, and the board with names, read-only.
+  await openTeam(cap.page, team.teamId, '/home');
+  await expect(cap.page.getByRole('heading', { name: /^Who's in ·/ })).toBeVisible();
+  await openTeam(cap.page, team.teamId, `/events/${eventId}`);
+  await expect(cap.page.getByText('Pat Prop').first()).toBeVisible();
+  await expect(cap.page.getByRole('button', { name: /Pat Prop.*Change reply/ })).toHaveCount(0);
+  await axe(cap.page);
+
+  // Coach: can tap a name to reply on their behalf.
+  await openTeam(page, team.teamId, `/events/${eventId}`);
+  await expect(page.getByRole('button', { name: /Pat Prop.*Change reply/ })).toBeVisible();
+});

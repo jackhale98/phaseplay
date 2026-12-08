@@ -58,6 +58,8 @@
   }
   const status = (m: Member) => rsvpOf(s, e.id, m.id)?.status ?? null;
   const note = (m: Member) => rsvpOf(s, e.id, m.id)?.note ?? null;
+  /** Replying for someone else needs events.manage; seeing replies (captains) doesn't. */
+  const canSet = $derived(app.can('events.manage'));
 </script>
 
 <section class="board card" aria-labelledby="board-h">
@@ -110,21 +112,29 @@
           <ul class="list people">
             {#each c.list as m (m.id)}
               <li>
-                <button
-                  type="button"
-                  class="person"
-                  onclick={() => choose(m)}
-                  aria-label="{m.displayName}, {c.label}{note(m)
-                    ? `, note: ${note(m)}`
-                    : ''}. Change reply"
-                >
+                {#snippet who()}
                   <Avatar name={m.displayName} jersey={m.jersey} size={32} />
                   <span class="grow">
                     <span class="nm">{m.displayName}</span>
                     {#if note(m)}<small class="note">“{note(m)}”</small>{/if}
                     {#if m.status === 'pending'}<small class="muted">Not joined yet</small>{/if}
                   </span>
-                </button>
+                {/snippet}
+                {#if canSet}
+                  <button
+                    type="button"
+                    class="person"
+                    onclick={() => choose(m)}
+                    aria-label="{m.displayName}, {c.label}{note(m)
+                      ? `, note: ${note(m)}`
+                      : ''}. Change reply"
+                  >
+                    {@render who()}
+                  </button>
+                {:else}
+                  <!-- Captains and others who can see replies but not change them: read-only. -->
+                  <div class="person">{@render who()}</div>
+                {/if}
               </li>
             {/each}
           </ul>
@@ -293,7 +303,7 @@
     background: none;
     text-align: left;
   }
-  .person:hover {
+  button.person:hover {
     background: var(--surface-2);
   }
   .nm {
