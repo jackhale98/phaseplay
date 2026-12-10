@@ -283,7 +283,9 @@
       </div>
     {/if}
 
-    {#if avail}
+    <!-- Programme look: the numbers are in "The squad so far"; the glance only adds position cover,
+         warnings and the nudge, so it's left out when it has none of those. -->
+    {#if avail && (!look.programme || byPosition || avail.none.length)}
       <section class="card glance" aria-labelledby="glance-h">
         <div class="section-title" style="margin-top:0">
           <h2 id="glance-h" class="h">Who's in · {relDay(hero.startsAt, tz)}</h2>

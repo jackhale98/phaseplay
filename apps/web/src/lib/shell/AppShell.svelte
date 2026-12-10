@@ -479,6 +479,27 @@
   :global(:root[data-look='programme']) .team-m :global(svg:last-child) {
     color: currentColor;
   }
+  :global(:root[data-look='programme']) .top :focus-visible {
+    outline-color: var(--on-accent);
+  }
+  /* Sync state on the team colour: in the bar's own text colour. Synced = solid dot, sending =
+     pulsing ring, offline = ring plus the word, error = danger fill inside the ring. */
+  :global(:root[data-look='programme']) .top :global(.sync) {
+    color: inherit;
+  }
+  :global(:root[data-look='programme']) .top :global(.sync .dot) {
+    width: 10px;
+    height: 10px;
+    box-sizing: border-box;
+    border: 2px solid var(--on-accent);
+    background: var(--on-accent);
+  }
+  :global(:root[data-look='programme']) .top :global(:is(.pending, .syncing, .offline) .dot) {
+    background: transparent;
+  }
+  :global(:root[data-look='programme']) .top :global(.error .dot) {
+    background: var(--danger);
+  }
   :global(:root[data-look='programme']) .tabs {
     background: var(--bg);
     backdrop-filter: none;

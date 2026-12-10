@@ -120,8 +120,9 @@
   .us {
     display: block;
   }
+  /* Text on the band stays --on-accent (AA for any team colour); --hoop is only for the stripes. */
   .v {
-    color: var(--hoop);
+    font-weight: 800;
   }
   .opp {
     margin-top: var(--s-1);

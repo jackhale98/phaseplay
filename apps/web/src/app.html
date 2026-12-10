@@ -27,8 +27,16 @@
           location.replace('/home');
         var t = localStorage.getItem('pp:theme');
         if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
-        if (localStorage.getItem('pp:look') === 'programme')
+        if (localStorage.getItem('pp:look') === 'programme') {
           document.documentElement.dataset.look = 'programme';
+          var f = document.createElement('link');
+          f.rel = 'preload';
+          f.as = 'font';
+          f.type = 'font/woff2';
+          f.crossOrigin = '';
+          f.href = '/fonts/archivo-condensed-900.woff2';
+          document.head.appendChild(f);
+        }
         var a = localStorage.getItem('pp:accent');
         if (a) {
           var s = JSON.parse(a);
