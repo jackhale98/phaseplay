@@ -155,8 +155,8 @@ describe('ids and colours', () => {
       expect(contrast(accessibleAccent(c, '#ffffff'), '#ffffff')).toBeGreaterThanOrEqual(4.5);
       expect(contrast(accessibleAccent(c, '#0e1210'), '#0e1210')).toBeGreaterThanOrEqual(4.5);
       // Text on a tinted chip and on the darker programme paper, not just the plain surface.
-      const light = ['#fbf9f4', '#f0ebe0', mix('#fbf9f4', bg, 0.12)];
-      const dark = ['#121a15', '#18211b', mix('#121a15', bg, 0.12)];
+      const light = ['#fbf9f4', '#f0ebe0', '#e6e0d2', mix('#fbf9f4', bg, 0.12)];
+      const dark = ['#121a15', '#18211b', '#202a23', mix('#121a15', bg, 0.12)];
       const l = accessibleAccentOn(c, light);
       const d = accessibleAccentOn(c, dark);
       for (const s of light) expect(contrast(l, s)).toBeGreaterThanOrEqual(4.5);

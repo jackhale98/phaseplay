@@ -7,9 +7,12 @@ import {
   type TeamColors,
 } from '@phaseplay/shared';
 
-/** Programme look surfaces (tokens.css): --surface and --surface-2, light then dark. Accent text
+/** Programme look surfaces (tokens.css): --surface, --surface-2 and --surface-3, light then dark. Accent text
     must pass on these and on a 12% accent tint (Chip tone="accent"), not just plain white/black. */
-const PROGRAMME = { light: ['#fbf9f4', '#f0ebe0'], dark: ['#121a15', '#18211b'] };
+const PROGRAMME = {
+  light: ['#fbf9f4', '#f0ebe0', '#e6e0d2'],
+  dark: ['#121a15', '#18211b', '#202a23'],
+};
 
 export type ThemePref = 'system' | 'light' | 'dark';
 
