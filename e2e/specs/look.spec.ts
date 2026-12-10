@@ -1,3 +1,4 @@
+import type { BrowserContext, Page } from '@playwright/test';
 import { test, expect, openTeam, uuid } from '../fixtures';
 
 /** The programme look: a per-device preview switch on More (docs/design.md §Looks). */
@@ -12,6 +13,8 @@ test('owners can switch this device to the new look; it sticks and changes nothi
   team,
   axe,
 }) => {
+  // Walks every redesigned screen with axe in each; triple the default timeout.
+  test.slow();
   const practice = uuid();
   const match = uuid();
   await team.post('/teams/:teamId/events', {
@@ -145,38 +148,46 @@ test('players only see the switch with the preview link, and it only changes the
   await expect(team.owner.page.locator('html')).not.toHaveAttribute('data-look', /./);
 });
 
-test('playbook, practice, kit, stats, More and settings in the new look are accessible in light and dark', async ({
-  page,
-  context,
-  axe,
-}) => {
+/** The demo coach with the new look on this device. */
+async function asAlexInNewLook(page: Page, context: BrowserContext) {
   await context.addInitScript(() => localStorage.setItem('pp:look', 'programme'));
   await page.goto('/signin');
   await page.getByRole('button', { name: /Alex Morgan/ }).click();
   await expect(page).toHaveURL(/\/home/);
   await expect(page.locator('html')).toHaveAttribute('data-look', 'programme');
+}
 
-  const pages: [string, RegExp][] = [
-    ['/playbook', /Playbook/],
-    ['/practice', /Practice/],
-    ['/kit', /Kit/],
-    ['/stats', /Season stats/],
-    ['/more', /More/],
-    ['/settings/team', /Team settings/],
-    ['/settings/account', /Account/],
-    ['/settings/notifications', /Notifications/],
-    ['/settings/roles', /Roles and permissions/],
-    ['/settings/calendar', /Team calendar/],
-    ['/settings/audit', /Audit log/],
-  ];
-  for (const [path, h1] of pages) {
+// One test per page, so each stays well inside the timeout on slower runners.
+const PAGES: [string, RegExp][] = [
+  ['/playbook', /Playbook/],
+  ['/practice', /Practice/],
+  ['/kit', /Kit/],
+  ['/stats', /Season stats/],
+  ['/more', /More/],
+  ['/settings/team', /Team settings/],
+  ['/settings/account', /Account/],
+  ['/settings/notifications', /Notifications/],
+  ['/settings/roles', /Roles and permissions/],
+  ['/settings/calendar', /Team calendar/],
+  ['/settings/audit', /Audit log/],
+];
+for (const [path, h1] of PAGES) {
+  test(`${path} in the new look is accessible in light and dark`, async ({
+    page,
+    context,
+    axe,
+  }) => {
+    await asAlexInNewLook(page, context);
     await page.goto(path);
     await expect(page.getByRole('heading', { level: 1, name: h1 })).toBeVisible();
     await axe(page);
     await page.emulateMedia({ colorScheme: 'dark' });
     await axe(page);
-    await page.emulateMedia({ colorScheme: 'light' });
-  }
+  });
+}
+
+test('a play in the new look is accessible', async ({ page, context, axe }) => {
+  await asAlexInNewLook(page, context);
   await page.goto('/playbook');
   await page.locator('main a[href^="/plays/"]').first().click();
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
