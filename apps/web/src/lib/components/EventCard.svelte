@@ -272,7 +272,7 @@
   }
   :global(:root[data-look='programme']) .row .day {
     color: var(--text);
-    letter-spacing: 0.1em;
+    letter-spacing: 0.06em;
   }
   .when.pp {
     gap: 0;

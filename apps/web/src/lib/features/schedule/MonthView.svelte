@@ -358,10 +358,11 @@
     font-size: 1.125rem;
     color: var(--text);
   }
-  :global(:root[data-look='programme']) .today .num {
-    color: var(--on-accent);
-  }
   :global(:root[data-look='programme']) td.out .num {
     color: var(--text-3);
+  }
+  /* After td.out, so today keeps its on-accent number when it shows in another month's grid. */
+  :global(:root[data-look='programme']) td.today .num {
+    color: var(--on-accent);
   }
 </style>

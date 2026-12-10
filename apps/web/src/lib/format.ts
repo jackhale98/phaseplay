@@ -142,4 +142,8 @@ export const dayMonth = (ms: number, tz: string) =>
 export const weekday = (ms: number, tz: string) => fmt(tz, { weekday: 'long' }).format(ms);
 /** "Sat" and "12" (programme look date column). */
 export const weekdayShort = (ms: number, tz: string) => fmt(tz, { weekday: 'short' }).format(ms);
-export const dayOfMonth = (ms: number, tz: string) => fmt(tz, { day: 'numeric' }).format(ms);
+/** The bare day number, without locale marks such as German "12." or Japanese "12日". */
+export const dayOfMonth = (ms: number, tz: string) =>
+  fmt(tz, { day: 'numeric' })
+    .formatToParts(ms)
+    .find((p) => p.type === 'day')?.value ?? '';
