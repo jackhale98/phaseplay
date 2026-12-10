@@ -42,4 +42,18 @@
     outline: 1.5px dashed var(--border-strong);
     outline-offset: -1.5px;
   }
+  /* Programme look (docs/design.md §Looks): an ink-ruled square tile with the shirt number or
+     initials in the condensed face, instead of a pastel circle. */
+  :global(:root[data-look='programme']) .av {
+    border-radius: var(--r-sm);
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: inset 0 0 0 1.5px var(--rule);
+    font-family: var(--font-cond);
+    font-weight: 900;
+    font-size: calc(var(--size) * 0.5);
+  }
+  :global(:root[data-look='programme']) .muted {
+    box-shadow: none;
+  }
 </style>

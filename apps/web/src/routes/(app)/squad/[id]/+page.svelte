@@ -447,4 +447,21 @@
   .hint {
     margin: var(--s-3) 0 0;
   }
+  /* Programme look: ruled sections with wide caps headings instead of boxed cards. */
+  :global(:root[data-look='programme']) .pad {
+    padding: var(--s-3) 0 0;
+    margin-bottom: var(--s-6);
+    background: transparent;
+    border: 0;
+    border-top: 2px solid var(--rule);
+    border-radius: 0;
+    box-shadow: none;
+  }
+  :global(:root[data-look='programme']) .h {
+    font-family: var(--font-wide);
+    font-weight: 800;
+    font-size: 0.8125rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
 </style>

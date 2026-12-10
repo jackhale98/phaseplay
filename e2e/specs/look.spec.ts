@@ -86,6 +86,17 @@ test('owners can switch this device to the new look; it sticks and changes nothi
     await axe(page);
   }
 
+  // Squad and a profile: ruled team list and sections, square number tiles.
+  await openTeam(page, team.teamId, '/squad');
+  await expect(page.getByRole('heading', { name: 'Coaches & staff' })).toBeVisible();
+  await axe(page);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await axe(page);
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.getByRole('link', { name: /\(you\)/ }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await axe(page);
+
   // Back to the current look.
   await openTeam(page, team.teamId, '/more');
   await page

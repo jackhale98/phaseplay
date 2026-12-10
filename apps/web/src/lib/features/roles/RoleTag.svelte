@@ -46,4 +46,8 @@
     border-radius: 50%;
     box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 25%, transparent);
   }
+  /* Programme look: squared tags. */
+  :global(:root[data-look='programme']) .tag {
+    border-radius: var(--r-sm);
+  }
 </style>

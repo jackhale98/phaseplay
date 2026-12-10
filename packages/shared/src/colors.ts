@@ -37,7 +37,8 @@ export function onAccent(accent: string): string {
   return contrast(accent, '#ffffff') >= contrast(accent, '#0b0f0c') ? '#ffffff' : '#0b0f0c';
 }
 
-function mix(hex: string, target: string, t: number): string {
+/** Mix two colours in sRGB, like CSS color-mix(in srgb, hex, target t). */
+export function mix(hex: string, target: string, t: number): string {
   const a = hexToRgb(hex);
   const b = hexToRgb(target);
   return rgbToHex([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]);
@@ -55,6 +56,11 @@ export function accessibleAccent(accent: string, surface: string, min = 4.5): st
     if (contrast(c, surface) >= min) return c;
   }
   return toward;
+}
+
+/** accessibleAccent against several surfaces on the same side (all light or all dark) at once. */
+export function accessibleAccentOn(accent: string, surfaces: string[], min = 4.5): string {
+  return surfaces.reduce((c, s) => accessibleAccent(c, s, min), accent);
 }
 
 /** Accent usable as a filled background with AA text on it (4.5:1 for either black or white). */

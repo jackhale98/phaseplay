@@ -1,4 +1,15 @@
-import { accessibleAccent, contrast, fillAccent, type TeamColors } from '@phaseplay/shared';
+import {
+  accessibleAccent,
+  accessibleAccentOn,
+  contrast,
+  fillAccent,
+  mix,
+  type TeamColors,
+} from '@phaseplay/shared';
+
+/** Programme look surfaces (tokens.css): --surface and --surface-2, light then dark. Accent text
+    must pass on these and on a 12% accent tint (Chip tone="accent"), not just plain white/black. */
+const PROGRAMME = { light: ['#fbf9f4', '#f0ebe0'], dark: ['#121a15', '#18211b'] };
 
 export type ThemePref = 'system' | 'light' | 'dark';
 
@@ -21,6 +32,10 @@ class Theme {
     matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
       if (this.pref === 'system') this.#reapply();
     });
+  }
+  /** Recompute the team colours, e.g. after the look changes. */
+  reapply() {
+    this.#reapply();
   }
   #reapply() {
     if (this.#colors !== undefined) this.applyTeam(this.#colors);
@@ -66,7 +81,13 @@ class Theme {
     const dark =
       this.pref === 'dark' ||
       (this.pref === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
-    vars['--accent-text'] = accessibleAccent(colors.primary, dark ? '#131915' : '#ffffff');
+    if (document.documentElement.dataset.look === 'programme') {
+      const base = PROGRAMME[dark ? 'dark' : 'light'];
+      vars['--accent-text'] = accessibleAccentOn(colors.primary, [
+        ...base,
+        mix(base[0]!, fill.bg, 0.12),
+      ]);
+    } else vars['--accent-text'] = accessibleAccent(colors.primary, dark ? '#131915' : '#ffffff');
     for (const [k, v] of Object.entries(vars)) root.setProperty(k, v);
     try {
       localStorage.setItem('pp:accent', JSON.stringify(vars));

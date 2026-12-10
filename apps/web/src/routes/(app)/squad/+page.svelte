@@ -58,8 +58,11 @@
       out.push({ g: 'unassigned', label: 'Positions not set', list: unassigned });
     return out.filter((b) => b.list.length);
   });
+  // Both locks (4 and 5) are "LK", so show each label once.
   const short = (m: Member) =>
-    m.positions.map((n) => positionsFor('15s').find((p) => p.n === n)?.short ?? n).join(' · ');
+    [
+      ...new Set(m.positions.map((n) => positionsFor('15s').find((p) => p.n === n)?.short ?? n)),
+    ].join(' · ');
 
   async function addPending(e: SubmitEvent) {
     e.preventDefault();
@@ -228,5 +231,19 @@
   }
   .hint {
     margin: -6px 0 var(--s-3);
+  }
+  /* Programme look: a ruled team list under each section rule, no boxes. */
+  :global(:root[data-look='programme']) .card {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  :global(:root[data-look='programme']) .top {
+    border-top: 2px solid var(--rule);
+  }
+  :global(:root[data-look='programme']) .mrow {
+    padding-inline: var(--s-1);
+    border-bottom-color: var(--rule-soft);
   }
 </style>

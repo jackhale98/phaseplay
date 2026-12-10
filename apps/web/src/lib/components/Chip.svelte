@@ -79,4 +79,8 @@
     border-color: transparent;
     color: var(--accent-text);
   }
+  /* Programme look: squared tags. */
+  :global(:root[data-look='programme']) .chip {
+    border-radius: var(--r-sm);
+  }
 </style>

@@ -6,6 +6,8 @@
  */
 export type Look = 'classic' | 'programme';
 
+import { theme } from './theme.svelte';
+
 const KEY = 'pp:look';
 
 function read(): Look {
@@ -32,6 +34,8 @@ class LookStore {
     } catch {}
     if (v === 'programme') document.documentElement.dataset.look = v;
     else delete document.documentElement.dataset.look;
+    // The accent text colour is tuned to each look's surfaces.
+    theme.reapply();
   }
 }
 
