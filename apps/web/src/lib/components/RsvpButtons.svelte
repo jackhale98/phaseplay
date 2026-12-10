@@ -11,6 +11,8 @@
     size?: 'md' | 'lg';
     disabled?: boolean;
     label?: string;
+    /** On the programme look's team-colour band: outlined in --on-accent, chosen = solid --on-accent. */
+    tone?: 'band';
   };
   let {
     eventId,
@@ -19,6 +21,7 @@
     size = 'md',
     disabled = false,
     label = 'Are you in?',
+    tone,
   }: Props = $props();
   const opts: { v: RsvpStatus; t: string }[] = [
     { v: 'yes', t: 'In' },
@@ -27,7 +30,7 @@
   ];
 </script>
 
-<div class="rsvp {size}" role="group" aria-label={label}>
+<div class="rsvp {size}" class:band={tone === 'band'} role="group" aria-label={label}>
   {#each opts as o (o.v)}
     <button
       type="button"
@@ -92,5 +95,28 @@
     background: var(--st);
     border-color: var(--st);
     color: var(--on-sel);
+  }
+  /* Band (programme look): status colours could vanish on a team colour, so the answer shows as a
+     solid fill in the band's own text colour, with its icon. */
+  .band button {
+    border: 2px solid var(--on-accent);
+    background: transparent;
+    color: var(--on-accent);
+  }
+  .band [aria-pressed='true'] {
+    background: var(--on-accent);
+    border-color: var(--on-accent);
+    color: var(--accent);
+  }
+  .band :focus-visible {
+    outline-color: var(--on-accent);
+  }
+  /* Programme look everywhere else: square, ink outlines. */
+  :global(:root[data-look='programme']) button {
+    border-radius: var(--r-sm);
+  }
+  :global(:root[data-look='programme']) .rsvp:not(.band) button:not([aria-pressed='true']) {
+    border: 1.5px solid var(--rule);
+    color: var(--text);
   }
 </style>

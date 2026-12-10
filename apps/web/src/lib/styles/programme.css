@@ -1,0 +1,33 @@
+/* Programme look, app-wide type and rules (docs/design.md §Looks). Only inside the signed-in app
+   (.pp-app, AppShell), so the landing and sign-in pages keep their own design. Component-specific
+   overrides live in each component under :global(:root[data-look='programme']). */
+:root[data-look='programme'] .pp-app main h1 {
+  font-family: var(--font-cond);
+  font-weight: 900;
+  font-size: 2.75rem;
+  line-height: 0.92;
+  letter-spacing: 0;
+  text-transform: uppercase;
+}
+:root[data-look='programme'] .pp-app .section-title {
+  padding-bottom: 6px;
+  border-bottom: 2px solid var(--rule);
+  font-family: var(--font-wide);
+  font-weight: 800;
+  font-size: 0.8125rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+:root[data-look='programme'] .pp-app .section-title a {
+  font-family: var(--font);
+  font-size: var(--t-14);
+  font-weight: 700;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text);
+}
+:root[data-look='programme'] .pp-app .eyebrow {
+  color: var(--text);
+  font-weight: 700;
+  letter-spacing: 0.14em;
+}

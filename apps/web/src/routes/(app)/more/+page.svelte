@@ -1,6 +1,8 @@
 <script lang="ts">
   import { app } from '#lib/data/app.svelte';
+  import { page } from '$app/state';
   import { theme, type ThemePref } from '#lib/stores/theme.svelte';
+  import { look, type Look } from '#lib/stores/look.svelte';
   import Segmented from '#lib/components/Segmented.svelte';
   import {
     IconTimer,
@@ -17,6 +19,18 @@
 
   let pref = $state<ThemePref>(theme.pref);
   $effect(() => theme.set(pref));
+  /**
+   * The new look is a per-device preview (docs/design.md §Looks). Owners and admins see the switch;
+   * anyone else only with /more?preview=look, or once it's on (so they can turn it off again).
+   */
+  let lookPref = $state<Look>(look.value);
+  $effect(() => look.set(lookPref));
+  const showLook = $derived(
+    app.role === 'owner' ||
+      app.role === 'admin' ||
+      look.programme ||
+      page.url.searchParams.get('preview') === 'look',
+  );
   const links = $derived([
     { href: '/practice', label: 'Practice plans', icon: IconTimer, show: true },
     { href: '/kit', label: 'Kit', icon: IconClipboard, show: true },
@@ -59,6 +73,22 @@
       ]}
     />
   </section>
+  {#if showLook}
+    <section class="card pad look" aria-labelledby="look-h">
+      <div class="grow">
+        <h2 id="look-h" class="lbl">New look <span class="tag">Preview</span></h2>
+        <p class="subtle">Only changes this device. Everyone else keeps the current look.</p>
+      </div>
+      <Segmented
+        label="Look"
+        bind:value={lookPref}
+        options={[
+          { value: 'classic', label: 'Current' },
+          { value: 'programme', label: 'New' },
+        ]}
+      />
+    </section>
+  {/if}
   <p class="ver subtle">
     <IconInfo /> Phaseplay {__APP_VERSION__.slice(0, 7)} · built {__APP_BUILT_AT__.slice(0, 10)}
   </p>
@@ -107,6 +137,20 @@
   }
   .lbl {
     font-weight: 600;
+  }
+  h2.lbl {
+    font-size: var(--t-16);
+    letter-spacing: 0;
+  }
+  .tag {
+    margin-left: var(--s-1);
+    padding: 1px 6px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-sm);
+    font-size: var(--t-12);
+    font-weight: 700;
+    color: var(--text-2);
+    vertical-align: 2px;
   }
   .ver {
     display: flex;

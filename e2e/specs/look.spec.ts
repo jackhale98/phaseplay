@@ -1,0 +1,102 @@
+import { test, expect, openTeam, uuid } from '../fixtures';
+
+/** The programme look: a per-device preview switch on More (docs/design.md §Looks). */
+const DAY = 86400e3;
+
+test.beforeEach(async ({ context }) => {
+  await context.route('**/service-worker.js', (r) => r.abort());
+});
+
+test('owners can switch this device to the new look; it sticks and changes nothing else', async ({
+  page,
+  team,
+  axe,
+}) => {
+  const practice = uuid();
+  const match = uuid();
+  await team.post('/teams/:teamId/events', {
+    id: practice,
+    type: 'training',
+    title: 'Contact & lineouts',
+    startsAt: Date.now() + 2 * DAY,
+    locationName: 'Club pitch',
+  });
+  await team.post('/teams/:teamId/events', {
+    id: match,
+    type: 'match',
+    format: '15s',
+    title: 'League',
+    opponent: 'Harlequins',
+    startsAt: Date.now() + 4 * DAY,
+    locationName: 'Riverside Park',
+  });
+
+  // Already answered, so the practice isn't in "Waiting for your reply" (it goes in the strip).
+  await team.post(
+    `/teams/:teamId/events/${practice}/rsvps/${team.owner.memberId}`,
+    { status: 'yes', note: null },
+    'PUT',
+  );
+
+  // Current look: the soonest event (the practice) leads Home.
+  await openTeam(page, team.teamId, '/home');
+  const nextUp = page.getByRole('region', { name: 'Next up' });
+  await expect(nextUp).toContainText('Contact & lineouts');
+  await expect(page.locator('html')).not.toHaveAttribute('data-look', /./);
+
+  await openTeam(page, team.teamId, '/more');
+  await page.getByRole('radiogroup', { name: 'Look' }).getByRole('radio', { name: 'New' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-look', 'programme');
+
+  // New look: in match week the game takes the top spot, with the practice in the strip below.
+  await openTeam(page, team.teamId, '/home');
+  const band = page.getByRole('region', { name: /Harlequins/ });
+  await expect(band.getByRole('heading', { level: 2 })).toContainText('Harlequins');
+  await expect(band.getByRole('group', { name: 'Are you in?' })).toBeVisible();
+  await expect(page.getByRole('link', { name: /Next practice.*Contact & lineouts/ })).toBeVisible();
+  await band.getByRole('button', { name: 'In' }).click();
+  await expect(band.getByRole('button', { name: 'In' })).toHaveAttribute('aria-pressed', 'true');
+  await axe(page);
+
+  // Applied before first paint on reload, and in dark mode too.
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-look', 'programme');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(band).toBeVisible();
+  await axe(page);
+  await page.emulateMedia({ colorScheme: 'light' });
+
+  await openTeam(page, team.teamId, `/events/${match}`);
+  await expect(page.getByRole('heading', { level: 1, name: /Harlequins/ })).toBeVisible();
+  await axe(page);
+
+  // Back to the current look.
+  await openTeam(page, team.teamId, '/more');
+  await page
+    .getByRole('radiogroup', { name: 'Look' })
+    .getByRole('radio', { name: 'Current' })
+    .click();
+  await expect(page.locator('html')).not.toHaveAttribute('data-look', /./);
+  await openTeam(page, team.teamId, '/home');
+  await expect(page.getByRole('region', { name: 'Next up' })).toContainText('Contact & lineouts');
+});
+
+test('players only see the switch with the preview link, and it only changes their device', async ({
+  team,
+}) => {
+  const pat = await team.join('player', 'Pat Player', [10]);
+  await openTeam(pat.page, team.teamId, '/more');
+  await expect(pat.page.getByRole('heading', { name: 'More', level: 1 })).toBeVisible();
+  await expect(pat.page.getByRole('radiogroup', { name: 'Look' })).toHaveCount(0);
+
+  await openTeam(pat.page, team.teamId, '/more?preview=look');
+  await pat.page
+    .getByRole('radiogroup', { name: 'Look' })
+    .getByRole('radio', { name: 'New' })
+    .click();
+  await expect(pat.page.locator('html')).toHaveAttribute('data-look', 'programme');
+
+  // The owner's device is untouched.
+  await openTeam(team.owner.page, team.teamId, '/more');
+  await expect(team.owner.page.locator('html')).not.toHaveAttribute('data-look', /./);
+});

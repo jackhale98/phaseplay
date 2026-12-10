@@ -1,4 +1,4 @@
-import { accessibleAccent, fillAccent, type TeamColors } from '@phaseplay/shared';
+import { accessibleAccent, contrast, fillAccent, type TeamColors } from '@phaseplay/shared';
 
 export type ThemePref = 'system' | 'light' | 'dark';
 
@@ -46,6 +46,7 @@ class Theme {
         '--accent-text',
         '--secondary',
         '--accent-text-dark',
+        '--hoop',
       ])
         root.removeProperty(k);
       try {
@@ -58,6 +59,9 @@ class Theme {
       '--accent': fill.bg,
       '--on-accent': fill.fg,
       '--secondary': colors.secondary,
+      // Programme look: the hoops under the team-colour band. The second colour when it shows up
+      // against the band, else the band's own text colour (decorative, so 1.5:1 is enough).
+      '--hoop': contrast(colors.secondary, fill.bg) >= 1.5 ? colors.secondary : fill.fg,
     };
     const dark =
       this.pref === 'dark' ||

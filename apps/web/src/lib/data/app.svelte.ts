@@ -28,6 +28,7 @@ import {
 import { answerKey, rsvpKey, type TeamSnapshot } from './types';
 import { toasts } from '#lib/stores/toast.svelte';
 import { theme } from '#lib/stores/theme.svelte';
+import { look } from '#lib/stores/look.svelte';
 
 export type SyncStatus = 'synced' | 'syncing' | 'pending' | 'offline' | 'error';
 
@@ -236,6 +237,7 @@ class AppState {
   async init(): Promise<boolean> {
     if (this.ready) return !!this.me;
     theme.init();
+    look.init();
     this.online = navigator.onLine;
     const [me, teamId] = await Promise.all([kv.get<MeResponse>('me'), kv.get<string>('teamId')]);
     if (me) {

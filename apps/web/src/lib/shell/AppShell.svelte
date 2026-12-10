@@ -54,7 +54,7 @@
 <svelte:window onkeydown={onKey} />
 
 <a class="skip" href="#main">Skip to content</a>
-<div class="shell" class:immersive>
+<div class="shell pp-app" class:immersive>
   {#if !immersive}
     <aside class="side" aria-label="Main">
       <button
@@ -458,6 +458,84 @@
       display: block;
       font-size: var(--t-14);
       font-weight: 600;
+    }
+  }
+  /* ---------- Programme look (docs/design.md §Looks) ----------
+     Mobile: the top bar takes the team colour; tabs are ruled, with a bar over the current one.
+     Desktop: a paper sidebar with an ink rule and wide caps labels. */
+  :global(:root[data-look='programme']) .top {
+    background: var(--accent);
+    color: var(--on-accent);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    border-bottom: 0;
+  }
+  :global(:root[data-look='programme']) .team-m {
+    font-family: var(--font-wide);
+    font-size: 0.875rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  :global(:root[data-look='programme']) .team-m :global(svg:last-child) {
+    color: currentColor;
+  }
+  :global(:root[data-look='programme']) .tabs {
+    background: var(--bg);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    border-top: 1px solid var(--rule);
+  }
+  :global(:root[data-look='programme']) .tabs a {
+    padding-top: 12px;
+    color: var(--text-2);
+    font-size: 0.625rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+  :global(:root[data-look='programme']) .tabs a::before {
+    top: -1px;
+    left: 18%;
+    width: 64%;
+    height: 4px;
+    margin-left: 0;
+    border-radius: 0;
+  }
+  :global(:root[data-look='programme']) .tabs a[aria-current='page'] {
+    color: var(--text);
+    font-weight: 800;
+  }
+  :global(:root[data-look='programme']) .tabs a[aria-current='page'] :global(svg) {
+    color: var(--text);
+  }
+  @media (min-width: 768px) {
+    :global(:root[data-look='programme']) .side {
+      background: var(--bg);
+      border-right: 1px solid var(--rule);
+    }
+    :global(:root[data-look='programme']) nav a {
+      border-radius: 0;
+    }
+  }
+  @media (min-width: 1200px) {
+    :global(:root[data-look='programme']) .team .tn {
+      font-family: var(--font-wide);
+      font-size: 0.75rem;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+    :global(:root[data-look='programme']) nav a {
+      font-size: 0.8125rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    :global(:root[data-look='programme']) .search {
+      border-color: var(--border-strong);
+      background: transparent;
+    }
+    :global(:root[data-look='programme']) .foot {
+      border-top-color: var(--rule-soft);
     }
   }
   kbd {

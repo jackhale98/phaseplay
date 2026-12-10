@@ -20,13 +20,15 @@
       type="font/woff2"
       crossorigin
     />
-    <!-- Before first paint: sends signed-in visitors from the landing page to Home, and applies a saved theme/team accent. Its CSP hash is computed in vite.config.ts. -->
+    <!-- Before first paint: sends signed-in visitors from the landing page to Home, and applies a saved theme/team accent and look. Its CSP hash is computed in vite.config.ts. -->
     <script id="pp-theme">
       try {
         if (location.pathname === '/' && localStorage.getItem('pp:session') === '1')
           location.replace('/home');
         var t = localStorage.getItem('pp:theme');
         if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+        if (localStorage.getItem('pp:look') === 'programme')
+          document.documentElement.dataset.look = 'programme';
         var a = localStorage.getItem('pp:accent');
         if (a) {
           var s = JSON.parse(a);

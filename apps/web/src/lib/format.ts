@@ -134,3 +134,9 @@ export function toLocalInput(ms: number, tz: string): string {
   );
   return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
 }
+
+/** "12 Dec" (programme look date boxes). */
+export const dayMonth = (ms: number, tz: string) =>
+  fmt(tz, { day: 'numeric', month: 'short' }).format(ms);
+/** "Saturday". */
+export const weekday = (ms: number, tz: string) => fmt(tz, { weekday: 'long' }).format(ms);

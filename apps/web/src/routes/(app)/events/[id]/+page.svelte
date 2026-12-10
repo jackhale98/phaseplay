@@ -716,4 +716,61 @@
   .actions :global(.del) {
     color: var(--danger);
   }
+  /* ---------- Programme look (docs/design.md §Looks): the header becomes the team-colour band. */
+  :global(:root[data-look='programme']) .hero {
+    --cat: var(--on-accent);
+    position: relative;
+    padding-bottom: calc(var(--s-5) + 18px);
+    background: var(--accent);
+    color: var(--on-accent);
+    border: 0;
+  }
+  :global(:root[data-look='programme']) .hero::after {
+    content: '';
+    position: absolute;
+    inset: auto 0 0;
+    height: 18px;
+    background: repeating-linear-gradient(
+      180deg,
+      var(--hoop) 0 6px,
+      var(--accent) 6px 12px,
+      var(--hoop) 12px 18px
+    );
+  }
+  :global(:root[data-look='programme']) .hero h1 {
+    margin-top: var(--s-2);
+    font-size: clamp(2.75rem, 11vw, 4rem);
+  }
+  :global(:root[data-look='programme']) .hero.off h1,
+  :global(:root[data-look='programme'])
+    .hero
+    :is(.muted, .tz, dt, .series, .map, .set-time, .late) {
+    color: inherit;
+  }
+  :global(:root[data-look='programme']) .hero .ic {
+    background: transparent;
+    border-color: currentColor;
+  }
+  :global(:root[data-look='programme']) .hero .facts {
+    gap: 0;
+  }
+  :global(:root[data-look='programme']) .hero .facts div {
+    padding: var(--s-2) 0;
+    border-top: 1px solid color-mix(in srgb, var(--on-accent) 50%, transparent);
+  }
+  :global(:root[data-look='programme']) .hero dt {
+    font-size: 0.6875rem;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+  }
+  :global(:root[data-look='programme']) .hero :focus-visible {
+    outline-color: var(--on-accent);
+  }
+  @media (max-width: 767px) {
+    :global(:root[data-look='programme']) .hero {
+      margin-inline: calc(-1 * var(--s-4));
+      padding-inline: var(--s-4);
+    }
+  }
 </style>

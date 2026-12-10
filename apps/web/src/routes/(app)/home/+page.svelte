@@ -13,7 +13,12 @@
     needMyAnswer,
     proposals,
     toReconfirm,
+    planFor,
   } from '#lib/data/selectors';
+  import { look } from '#lib/stores/look.svelte';
+  import { pickStrip, pickTop } from '#lib/features/look/home';
+  import MatchdayBand from '#lib/features/look/MatchdayBand.svelte';
+  import NextStrip from '#lib/features/look/NextStrip.svelte';
   import ProposalCard from '#lib/features/schedule/ProposalCard.svelte';
   import StillIn from '#lib/features/schedule/StillIn.svelte';
   import { pendingDeletes } from '#lib/features/schedule/actions.svelte';
@@ -41,12 +46,11 @@
   const me = $derived(s?.me);
   const staff = $derived(app.can('events.manage'));
   const next = $derived(upcoming(s).filter((e) => !e.cancelledAt));
-  const hero = $derived(next[0]);
+  /** The top spot: the soonest event, or with the programme look today > match week > soonest. */
+  const hero = $derived(look.programme ? pickTop(next, tz) : next[0]);
+  const rest = $derived(next.filter((e) => e !== hero));
   const awaiting = $derived(
-    next
-      .slice(1)
-      .filter((e) => e.startsAt < Date.now() + 21 * 86400e3 && !myRsvp(s, e.id))
-      .slice(0, 4),
+    rest.filter((e) => e.startsAt < Date.now() + 21 * 86400e3 && !myRsvp(s, e.id)).slice(0, 4),
   );
   /**
    * A reply takes the card out of "Waiting for your reply". Hold it for a moment with a clear
@@ -87,7 +91,7 @@
     });
   });
   // Already in schedule order ("Time TBD" after the day's timed events).
-  const waiting = $derived(next.slice(1).filter((e) => awaiting.includes(e) || held[e.id]));
+  const waiting = $derived(rest.filter((e) => awaiting.includes(e) || held[e.id]));
 
   /**
    * "Would you play?": one proposal at a time. Once every date has an answer its card folds to one
@@ -121,12 +125,14 @@
   const askMore = $derived(asks.filter((e) => e.id !== askNow?.id).length);
   const stillIn = $derived(toReconfirm(s));
 
-  const later = $derived(
-    next
-      .slice(1)
-      .filter((e) => !awaiting.includes(e))
-      .slice(0, 3),
-  );
+  /** Programme look: the next game under a practice, or the next practice under a game (unless it's
+   * already in "Waiting for your reply", where it can be answered). */
+  const strip = $derived.by(() => {
+    if (!look.programme) return undefined;
+    const e = pickStrip(next, hero);
+    return e && !awaiting.includes(e) ? e : undefined;
+  });
+  const later = $derived(rest.filter((e) => !awaiting.includes(e) && e !== strip).slice(0, 3));
   const nextMatch = $derived(next.find((e) => e.type === 'match' || e.type === 'tournament'));
   const sheet = $derived(nextMatch ? sheetFor(s, nextMatch.id) : undefined);
   const showSheet = $derived(sheet && (sheet.publishedAt || app.can('sheets.view_draft')));
@@ -212,17 +218,58 @@
       {/snippet}
     </EmptyState>
   {:else}
-    <section aria-label="Next up">
-      <EventCard
+    {#if look.programme}
+      {@const c = s.rows.counts[hero.id]}
+      <MatchdayBand
         event={hero}
         {tz}
-        variant="hero"
-        counts={s.rows.counts[hero.id]}
         myStatus={myRsvp(s, hero.id)}
-        memberId={me?.id}
+        memberId={hero.cancelledAt ? null : me?.id}
         teamShort={s.team.shortName}
+        plan={hero.type === 'training' ? planFor(s, hero.id) : null}
       />
-    </section>
+      {#if c || avail}
+        <section class="sofar" aria-labelledby="sofar-h">
+          <h2 id="sofar-h" class="section-title">
+            {relDay(hero.startsAt, tz) === 'Today' ? 'Today so far' : 'The squad so far'}
+            <a href="/events/{hero.id}">Who's going</a>
+          </h2>
+          <dl class="nums tnum">
+            <div class="yes">
+              <dt>In</dt>
+              <dd>{c?.yes ?? 0}</dd>
+            </div>
+            <div class="maybe">
+              <dt>Maybe</dt>
+              <dd>{c?.maybe ?? 0}</dd>
+            </div>
+            <div class="no">
+              <dt>Out</dt>
+              <dd>{c?.no ?? 0}</dd>
+            </div>
+            {#if avail}<div class="none" class:due={avail.none.length > 0}>
+                <dt>To reply</dt>
+                <dd>{avail.none.length}</dd>
+              </div>{/if}
+          </dl>
+        </section>
+      {/if}
+      {#if strip}
+        <NextStrip event={strip} {tz} myStatus={myRsvp(s, strip.id)} teamShort={s.team.shortName} />
+      {/if}
+    {:else}
+      <section aria-label="Next up">
+        <EventCard
+          event={hero}
+          {tz}
+          variant="hero"
+          counts={s.rows.counts[hero.id]}
+          myStatus={myRsvp(s, hero.id)}
+          memberId={me?.id}
+          teamShort={s.team.shortName}
+        />
+      </section>
+    {/if}
     <NotifyPrompt />
 
     {#if stillIn.length}
@@ -561,5 +608,81 @@
     .saved {
       animation: none;
     }
+  }
+  /* ---------- Programme look (docs/design.md §Looks) ---------- */
+  :global(:root[data-look='programme']) .page-head h1 {
+    font-size: 2.25rem;
+  }
+  .sofar .section-title {
+    margin-top: var(--s-5);
+  }
+  .nums {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    margin: 0;
+  }
+  .nums > div {
+    display: flex;
+    flex-direction: column-reverse;
+    justify-content: flex-end;
+    padding-left: var(--s-3);
+    border-left: 1px solid var(--rule-soft);
+  }
+  .nums > div:first-child {
+    padding-left: 0;
+    border-left: 0;
+  }
+  .nums dd {
+    margin: 0;
+    font-family: var(--font-cond);
+    font-weight: 900;
+    font-size: 2.75rem;
+    line-height: 1;
+  }
+  .nums dt {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--t-12);
+    font-weight: 600;
+  }
+  /* The app's reply shapes: in = dot, maybe = ring, out = square, no reply = dash. */
+  .nums dt::before {
+    content: '';
+    width: 9px;
+    height: 9px;
+    flex: none;
+    box-sizing: border-box;
+  }
+  .yes dt::before {
+    border-radius: 50%;
+    background: var(--ok);
+  }
+  .maybe dt::before {
+    border-radius: 50%;
+    border: 2px solid var(--maybe);
+  }
+  .no dt::before {
+    border-radius: 1px;
+    background: var(--no);
+  }
+  .none dt::before {
+    height: 3px;
+    background: var(--text-3);
+  }
+  .none.due dd {
+    color: var(--warn);
+  }
+  /* The staff glance keeps position cover, warnings and the nudge, without a second heading. */
+  :global(:root[data-look='programme']) .glance {
+    margin-top: var(--s-3);
+    padding: 0;
+    background: transparent;
+    border: 0;
+  }
+  :global(:root[data-look='programme']) .glance > .section-title,
+  :global(:root[data-look='programme']) .glance .tot {
+    display: none;
   }
 </style>

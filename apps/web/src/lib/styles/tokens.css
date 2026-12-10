@@ -19,6 +19,23 @@
   unicode-range: U+0020, U+0041-005A;
 }
 
+/* Programme look display faces (docs/design.md §Looks; scripts/brand/display-fonts.py). Only
+   fetched when something uses them, i.e. when the look is on. */
+@font-face {
+  font-family: 'PP Condensed';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 900;
+  src: url('/fonts/archivo-condensed-900.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'PP Expanded';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 800;
+  src: url('/fonts/archivo-expanded-800.woff2') format('woff2');
+}
+
 :root {
   color-scheme: light;
   /* Brand (brand/README.md) */
@@ -192,4 +209,62 @@
   --e-1: 0 1px 2px rgb(0 0 0 / 0.4);
   --e-2: 0 4px 12px rgb(0 0 0 / 0.45);
   --e-3: 0 16px 40px rgb(0 0 0 / 0.6);
+}
+
+/* ---------- Programme look (opt-in preview, docs/design.md §Looks) ----------
+   Ink on paper, ruled rather than boxed, square corners, no shadows. The team colour fills the
+   band at the top of Home and the event page, with hoops in --hoop under it. Later in the file than
+   the dark defaults on purpose: in system dark the light values here win, then the dark block below
+   (more specific) sets them back for dark. */
+:root[data-look='programme'] {
+  --bg: #f7f4ec;
+  --surface: #fbf9f4;
+  --surface-2: #f0ebe0;
+  --surface-3: #e6e0d2;
+  --surface-sunken: #eee9dd;
+  --border: #d3ccbc;
+  --border-strong: #85806f;
+  --text: #0f2a20;
+  --text-2: #445048;
+  --text-3: #56605a;
+  --rule: var(--text);
+  --rule-soft: #cfc8b7;
+  --r-sm: 2px;
+  --r-md: 3px;
+  --r-lg: 4px;
+  --e-1: none;
+  --e-2: 0 1px 0 var(--border);
+  --font-cond: 'PP Condensed', var(--font);
+  --font-wide: 'PP Expanded', var(--font);
+  --hoop: var(--secondary);
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-look='programme']:not([data-theme='light']) {
+    --bg: #0d1310;
+    --surface: #121a15;
+    --surface-2: #18211b;
+    --surface-3: #202a23;
+    --surface-sunken: #0a0f0c;
+    --border: #2c3830;
+    --border-strong: #66746a;
+    --text: #f2efe6;
+    --text-2: #c3cac1;
+    --text-3: #a0aaa2;
+    --rule-soft: #303c34;
+    --e-2: 0 1px 0 var(--border);
+  }
+}
+:root[data-look='programme'][data-theme='dark'] {
+  --bg: #0d1310;
+  --surface: #121a15;
+  --surface-2: #18211b;
+  --surface-3: #202a23;
+  --surface-sunken: #0a0f0c;
+  --border: #2c3830;
+  --border-strong: #66746a;
+  --text: #f2efe6;
+  --text-2: #c3cac1;
+  --text-3: #a0aaa2;
+  --rule-soft: #303c34;
+  --e-2: 0 1px 0 var(--border);
 }

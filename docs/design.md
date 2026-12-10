@@ -91,13 +91,24 @@ The brand kit lives in `brand/` (see `brand/README.md`); `scripts/brand/build.py
 - **Copy** is friendly and rugby-literate, but short. Use "Who's in for Saturday?", never "Availability management".
 - **Forms:** inline validation, a sensible default for every field, and the timezone always shown for events.
 
+## Looks
+
+Phaseplay has two looks. **Current** is the default for everyone. **Programme** ("New look", in preview) is a match-day-programme style: ink on paper, ruled rather than boxed, square corners, no shadows, narrow caps for titles and numbers and wide caps for section labels. The team colour fills a band at the top of Home and the event page, with hoops in the team's second colour under it.
+
+- **A per-device switch.** More → New look (Current | New). It shows for owners and admins, on `/more?preview=look`, and for anyone who already has it on. `#lib/stores/look.svelte` stores `pp:look` and sets `<html data-look="programme">`; `app.html` applies it before first paint, like the theme. No data or API change.
+- **Off means unchanged.** Everything for the look is written under `:root[data-look='programme']`: tokens at the end of `tokens.css` (light and dark), app-wide type in `programme.css` (inside `.pp-app` only, so landing and sign-in keep their design), and per-component overrides under `:global(:root[data-look='programme'])`. New components (`#lib/features/look/`) render only when the look is on.
+- **Fonts.** `PP Condensed` (Archivo width 62, weight 900) and `PP Expanded` (width 125, weight 800), Latin-1 subsets built by `scripts/brand/display-fonts.py`. Browsers fetch them only when the look uses them.
+- **Team colour.** The band is `--accent` with `--on-accent` text (already AA for any team colour). `--hoop` is the second colour when it reaches 1.5:1 against the band, else `--on-accent` (decorative). Replies on the band (`RsvpButtons tone="band"`) are outlined in `--on-accent`; the chosen one is a solid `--on-accent` fill with its icon, since status colours could vanish on a team colour.
+- **Home's top spot.** Anything on today, else a game in the next 7 days (tournaments count), else the soonest event (`#lib/features/look/home.ts`). Under it, a strip with the next game (under a practice or social) or the next practice (under a game), unless that event is waiting for your reply.
+- **Done so far:** tokens, app shell, Home, the event page header and event rows. Other screens pick up the tokens and type and get their own pass before the look becomes the default.
+
 ## Performance budgets (enforced in CI)
 
 | Metric | Budget |
 | --- | --- |
 | Initial route JS | ≤ 90 KB gzip |
 | CSS | ≤ 20 KB gzip |
-| Fonts | ≤ 60 KB total woff2 |
+| Fonts | ≤ 60 KB total woff2 (all faces, including the programme look's) |
 | Play editor chunk (lazy) | ≤ 120 KB gzip; video/GIF encoders load only when exporting |
 | Lighthouse mobile (landing, and Home with fixtures) | perf ≥ 95, a11y 100, best practices ≥ 95 |
 | LCP / INP / CLS | < 1.8 s (landing, simulated slow 4G; < 2.0 s measured against production) / < 200 ms / < 0.05 |

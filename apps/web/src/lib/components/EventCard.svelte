@@ -244,4 +244,29 @@
     text-decoration: line-through;
     color: var(--text-3);
   }
+  /* ---------- Programme look (docs/design.md §Looks): rows are ruled entries, not cards. */
+  :global(:root[data-look='programme']) .ev.row {
+    padding: var(--s-3) 0;
+    background: transparent;
+    border: 0;
+    border-top: 1px solid var(--rule-soft);
+    border-radius: 0;
+    box-shadow: none;
+  }
+  :global(:root[data-look='programme']) .ev.row:hover {
+    background: var(--surface-2);
+  }
+  :global(:root[data-look='programme']) .row .day {
+    color: var(--text);
+    letter-spacing: 0.1em;
+  }
+  :global(:root[data-look='programme']) .row .t:not(.tbd) {
+    font-family: var(--font-cond);
+    font-weight: 900;
+    font-size: 1.375rem;
+    line-height: 1.05;
+  }
+  :global(:root[data-look='programme']) .bar {
+    border-radius: 0;
+  }
 </style>
