@@ -362,6 +362,10 @@
     font-size: 2.25rem;
     line-height: 1;
   }
+  /* A planned session keeps its accent cue on the date. */
+  :global(:root[data-look='programme']) .planned .date strong {
+    color: var(--accent-text);
+  }
   :global(:root[data-look='programme']) .recent {
     gap: 0;
   }
