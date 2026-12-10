@@ -125,4 +125,31 @@
       color: var(--on-sel);
     }
   }
+  /* Programme look: the same squared, ruled bar as Segmented; counts in condensed numerals. */
+  :global(:root[data-look='programme']) .tabs {
+    gap: 0;
+    padding: 0;
+    border: 1.5px solid var(--rule);
+    border-radius: var(--r-sm);
+    background: transparent;
+  }
+  :global(:root[data-look='programme']) button {
+    border-radius: 0;
+    color: var(--text);
+    font-weight: 700;
+  }
+  :global(:root[data-look='programme']) button + button {
+    border-left: 1px solid var(--rule);
+  }
+  :global(:root[data-look='programme']) [aria-checked='true'] {
+    color: var(--on-sel);
+    box-shadow: none;
+  }
+  :global(:root[data-look='programme']) .n {
+    background: transparent;
+    font-family: var(--font-cond);
+    font-weight: 900;
+    font-size: 1rem;
+    color: inherit;
+  }
 </style>

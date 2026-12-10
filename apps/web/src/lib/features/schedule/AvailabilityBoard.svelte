@@ -361,4 +361,29 @@
     border-color: var(--st);
     color: var(--on-sel);
   }
+  /* Programme look: a ruled section label, position cover as ruled rows rather than boxes. */
+  :global(:root[data-look='programme']) .head {
+    padding-bottom: 6px;
+    border-bottom: 2px solid var(--rule);
+  }
+  :global(:root[data-look='programme']) h2 {
+    font-family: var(--font-wide);
+    font-weight: 800;
+    font-size: 0.875rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+  :global(:root[data-look='programme']) .groups {
+    gap: 0 var(--s-4);
+  }
+  :global(:root[data-look='programme']) .groups li {
+    padding: var(--s-2) 0;
+    border-radius: 0;
+    background: transparent;
+    border-bottom: 1px solid var(--rule-soft);
+  }
+  :global(:root[data-look='programme']) .groups li.low {
+    padding-inline: var(--s-2);
+    background: var(--warn-soft);
+  }
 </style>

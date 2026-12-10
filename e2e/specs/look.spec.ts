@@ -68,7 +68,23 @@ test('owners can switch this device to the new look; it sticks and changes nothi
 
   await openTeam(page, team.teamId, `/events/${match}`);
   await expect(page.getByRole('heading', { level: 1, name: /Harlequins/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: "Who's in?" })).toBeVisible();
   await axe(page);
+
+  // Schedule: the agenda keeps its links and answers; the month grid on a laptop.
+  await openTeam(page, team.teamId, '/schedule');
+  await expect(page.getByRole('link', { name: /Harlequins/ })).toBeVisible();
+  await expect(page.getByRole('link', { name: /Contact & lineouts/ })).toBeVisible();
+  await expect(page.getByRole('radiogroup', { name: 'When' })).toBeVisible();
+  await axe(page);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await axe(page);
+  await page.emulateMedia({ colorScheme: 'light' });
+  if (test.info().project.name.startsWith('desktop')) {
+    await openTeam(page, team.teamId, '/schedule?view=month');
+    await expect(page.getByRole('table')).toBeVisible();
+    await axe(page);
+  }
 
   // Back to the current look.
   await openTeam(page, team.teamId, '/more');

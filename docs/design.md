@@ -100,7 +100,7 @@ Phaseplay has two looks. **Current** is the default for everyone. **Programme** 
 - **Fonts.** `PP Condensed` (Archivo width 62, weight 900) and `PP Expanded` (width 125, weight 800), Latin-1 subsets built by `scripts/brand/display-fonts.py`. Browsers fetch them only when the look uses them.
 - **Team colour.** The band is `--accent` with `--on-accent` text (already AA for any team colour). `--hoop` is the second colour when it reaches 1.5:1 against the band, else `--on-accent` (decorative). Replies on the band (`RsvpButtons tone="band"`) are outlined in `--on-accent`; the chosen one is a solid `--on-accent` fill with its icon, since status colours could vanish on a team colour.
 - **Home's top spot.** Anything on today, else a game in the next 7 days (tournaments count), else the soonest event (`#lib/features/look/home.ts`). Under it, a strip with the next game (under a practice or social) or the next practice (under a game), unless that event is waiting for your reply.
-- **Done so far:** tokens, app shell, Home, the event page header and event rows. Other screens pick up the tokens and type and get their own pass before the look becomes the default.
+- **Done so far:** tokens, app shell, Home, the event page header and the Who's in board, and Schedule (event rows with a date column, the category and view bars, the month grid). Other screens pick up the tokens and type and get their own pass before the look becomes the default.
 
 ## Performance budgets (enforced in CI)
 

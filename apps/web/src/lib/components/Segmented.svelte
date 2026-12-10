@@ -65,4 +65,25 @@
     color: var(--on-sel);
     box-shadow: var(--e-1);
   }
+  /* Programme look (docs/design.md §Looks): a squared, ink-outlined bar with dividers; the chosen
+     option keeps the solid --sel fill. */
+  :global(:root[data-look='programme']) .seg {
+    padding: 0;
+    gap: 0;
+    border: 1.5px solid var(--rule);
+    border-radius: var(--r-sm);
+    background: transparent;
+  }
+  :global(:root[data-look='programme']) button {
+    border-radius: 0;
+    color: var(--text);
+    font-weight: 700;
+  }
+  :global(:root[data-look='programme']) button + button {
+    border-left: 1px solid var(--rule);
+  }
+  :global(:root[data-look='programme']) button[aria-checked='true'] {
+    color: var(--on-sel);
+    box-shadow: none;
+  }
 </style>

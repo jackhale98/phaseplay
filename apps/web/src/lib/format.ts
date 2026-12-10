@@ -140,3 +140,6 @@ export const dayMonth = (ms: number, tz: string) =>
   fmt(tz, { day: 'numeric', month: 'short' }).format(ms);
 /** "Saturday". */
 export const weekday = (ms: number, tz: string) => fmt(tz, { weekday: 'long' }).format(ms);
+/** "Sat" and "12" (programme look date column). */
+export const weekdayShort = (ms: number, tz: string) => fmt(tz, { weekday: 'short' }).format(ms);
+export const dayOfMonth = (ms: number, tz: string) => fmt(tz, { day: 'numeric' }).format(ms);

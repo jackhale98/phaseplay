@@ -8,7 +8,8 @@
     type RsvpCounts,
     type RsvpStatus,
   } from '@phaseplay/shared';
-  import { relDay, relWhen, time, tzName } from '#lib/format';
+  import { dayOfMonth, relDay, relWhen, time, tzName, weekdayShort } from '#lib/format';
+  import { look } from '#lib/stores/look.svelte';
   import RsvpButtons from './RsvpButtons.svelte';
   import { IconClock, IconMapPin, IconChevronRight } from '#lib/icons';
 
@@ -35,6 +36,11 @@
   /** The start time, or "Time TBD" while it isn't set. */
   const tbd = $derived(isTimeTbd(e));
   const at = $derived(eventTimeLabel(e, tz));
+  /** Programme look rows: "TODAY" / "TOMORROW" / "SAT" over a big date number. */
+  const dow = $derived.by(() => {
+    const r = relDay(e.startsAt, tz);
+    return r === 'Today' || r === 'Tomorrow' ? r : weekdayShort(e.startsAt, tz);
+  });
 </script>
 
 <article class="ev {variant} {e.type} {eventCategory(e.type)}" class:cancelled={!!e.cancelledAt}>
@@ -43,10 +49,18 @@
     href="/events/{e.id}"
     aria-label="{EVENT_TYPE_LABELS[e.type]}: {title}, {relWhen(e, tz)}"
   ></a>
-  <div class="when">
-    <span class="day">{relDay(e.startsAt, tz)}</span>
-    <span class="t tnum" class:tbd>{at}</span>
-  </div>
+  {#if look.programme && variant === 'row'}
+    <div class="when pp">
+      <span class="day">{dow}</span>
+      <span class="dn tnum">{dayOfMonth(e.startsAt, tz)}</span>
+      <span class="t tnum" class:tbd>{at}</span>
+    </div>
+  {:else}
+    <div class="when">
+      <span class="day">{relDay(e.startsAt, tz)}</span>
+      <span class="t tnum" class:tbd>{at}</span>
+    </div>
+  {/if}
   <div class="main">
     <div class="kind">
       <span class="badge">{EVENT_TYPE_LABELS[e.type]}{e.format ? ` · ${e.format}` : ''}</span>
@@ -260,11 +274,18 @@
     color: var(--text);
     letter-spacing: 0.1em;
   }
-  :global(:root[data-look='programme']) .row .t:not(.tbd) {
+  .when.pp {
+    gap: 0;
+  }
+  .dn {
     font-family: var(--font-cond);
     font-weight: 900;
-    font-size: 1.375rem;
-    line-height: 1.05;
+    font-size: 2.25rem;
+    line-height: 1;
+  }
+  .when.pp .t {
+    margin-top: 4px;
+    font-size: var(--t-14);
   }
   :global(:root[data-look='programme']) .bar {
     border-radius: 0;

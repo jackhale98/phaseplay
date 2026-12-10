@@ -328,4 +328,40 @@
     border-radius: var(--r-sm);
     background: var(--cat-soft);
   }
+  /* Programme look: a ruled grid, the month in condensed caps, square day numbers. */
+  :global(:root[data-look='programme']) .month {
+    padding: 0;
+    background: transparent;
+    border: 0;
+  }
+  :global(:root[data-look='programme']) h2 {
+    font-family: var(--font-cond);
+    font-weight: 900;
+    font-size: 2rem;
+    line-height: 1;
+    text-transform: uppercase;
+    letter-spacing: 0;
+  }
+  :global(:root[data-look='programme']) th {
+    color: var(--text);
+    border-bottom: 2px solid var(--rule);
+  }
+  :global(:root[data-look='programme']) td {
+    border-color: var(--rule-soft);
+  }
+  :global(:root[data-look='programme']) .num {
+    justify-items: start;
+    border-radius: 0;
+    padding: 0 4px;
+    font-family: var(--font-cond);
+    font-weight: 900;
+    font-size: 1.125rem;
+    color: var(--text);
+  }
+  :global(:root[data-look='programme']) .today .num {
+    color: var(--on-accent);
+  }
+  :global(:root[data-look='programme']) td.out .num {
+    color: var(--text-3);
+  }
 </style>
