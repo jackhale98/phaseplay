@@ -1028,4 +1028,7 @@
   :global(:root[data-look='programme']) .act.primary {
     border-color: var(--accent);
   }
+  :global(:root[data-look='programme']) .act.hot {
+    border-color: var(--warn);
+  }
 </style>

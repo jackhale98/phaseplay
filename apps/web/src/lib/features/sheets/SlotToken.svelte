@@ -339,8 +339,28 @@
   :global(:root[data-look='programme']) .row.flagged {
     box-shadow: inset 3px 0 0 var(--warn);
   }
+  :global(:root[data-look='programme']) .row.me.flagged {
+    box-shadow:
+      inset 3px 0 0 var(--warn),
+      inset 6px 0 0 var(--accent);
+  }
+  :global(:root[data-look='programme']) button.row:hover {
+    background: var(--surface-2);
+  }
   :global(:root[data-look='programme']) .row.over {
     box-shadow: inset 0 0 0 2px var(--accent);
+  }
+  /* Keep the drag target and "you" rings on filled boards (the board's own shadow would win). */
+  :global(:root[data-look='programme']) .pitch.filled.me .disc {
+    box-shadow:
+      inset 0 -4px 0 var(--secondary, #f2c230),
+      0 0 0 3px #fff,
+      0 0 0 7px var(--secondary, #f2c230);
+  }
+  :global(:root[data-look='programme']) .pitch.filled.over .disc {
+    box-shadow:
+      0 0 0 3px #fff,
+      0 0 0 6px rgb(0 0 0 / 0.35);
   }
   :global(:root[data-look='programme']) .you {
     border-radius: var(--r-sm);
