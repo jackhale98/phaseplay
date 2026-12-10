@@ -5,7 +5,7 @@
   import { upcoming } from '#lib/data/selectors';
   import Button from '#lib/components/Button.svelte';
   import EmptyState from '#lib/components/EmptyState.svelte';
-  import { ago, day, relDay, time, ymd } from '#lib/format';
+  import { ago, day, dayOfMonth, relDay, time, weekdayShort, ymd } from '#lib/format';
   import { fmtMin, plansByEvent } from '#lib/features/practice/model';
   import { hiddenPlans } from '#lib/features/practice/ui.svelte';
   import {
@@ -106,12 +106,8 @@
           {@const p = byEvent.get(e.id)}
           <li class="card session" class:planned={!!p}>
             <div class="date" aria-hidden="true">
-              <span>{day(e.startsAt, tz).split(' ')[0]}</span>
-              <strong class="tnum"
-                >{new Intl.DateTimeFormat(undefined, { day: 'numeric', timeZone: tz }).format(
-                  e.startsAt,
-                )}</strong
-              >
+              <span>{weekdayShort(e.startsAt, tz)}</span>
+              <strong class="tnum">{dayOfMonth(e.startsAt, tz)}</strong>
             </div>
             <div class="grow info">
               <p class="t">{e.title || EVENT_TYPE_LABELS.training}</p>
@@ -324,5 +320,60 @@
   .ic :global(svg) {
     width: 20px;
     height: 20px;
+  }
+  /* Programme look (docs/design.md §Looks): an ink-framed today panel, and sessions as ruled rows
+     with the day over a big condensed date, like Schedule. */
+  :global(:root[data-look='programme']) .hero {
+    background: var(--surface);
+    border: 2px solid var(--rule);
+  }
+  :global(:root[data-look='programme']) .hero h2 {
+    font-family: var(--font-cond);
+    font-weight: 900;
+    font-size: 2rem;
+    line-height: 0.95;
+    text-transform: uppercase;
+  }
+  :global(:root[data-look='programme']) .sessions {
+    gap: 0;
+  }
+  :global(:root[data-look='programme']) .session {
+    padding: var(--s-3) var(--s-1);
+    background: transparent;
+    border: 0;
+    border-bottom: 1px solid var(--rule-soft);
+    border-radius: 0;
+    box-shadow: none;
+  }
+  :global(:root[data-look='programme']) .date,
+  :global(:root[data-look='programme']) .planned .date {
+    height: auto;
+    background: transparent;
+    color: var(--text);
+  }
+  :global(:root[data-look='programme']) .date span,
+  :global(:root[data-look='programme']) .planned .date span {
+    color: var(--text);
+    letter-spacing: 0.06em;
+  }
+  :global(:root[data-look='programme']) .date strong {
+    font-family: var(--font-cond);
+    font-weight: 900;
+    font-size: 2.25rem;
+    line-height: 1;
+  }
+  :global(:root[data-look='programme']) .recent {
+    gap: 0;
+  }
+  :global(:root[data-look='programme']) .link {
+    padding: var(--s-3) var(--s-1);
+    background: transparent;
+    border: 0;
+    border-bottom: 1px solid var(--rule-soft);
+    border-radius: 0;
+    box-shadow: none;
+  }
+  :global(:root[data-look='programme']) .link:hover {
+    background: var(--surface-2);
   }
 </style>

@@ -144,3 +144,34 @@ test('players only see the switch with the preview link, and it only changes the
   await openTeam(team.owner.page, team.teamId, '/more');
   await expect(team.owner.page.locator('html')).not.toHaveAttribute('data-look', /./);
 });
+
+test('playbook, practice, kit and stats in the new look are accessible in light and dark', async ({
+  page,
+  context,
+  axe,
+}) => {
+  await context.addInitScript(() => localStorage.setItem('pp:look', 'programme'));
+  await page.goto('/signin');
+  await page.getByRole('button', { name: /Alex Morgan/ }).click();
+  await expect(page).toHaveURL(/\/home/);
+  await expect(page.locator('html')).toHaveAttribute('data-look', 'programme');
+
+  const pages: [string, RegExp][] = [
+    ['/playbook', /Playbook/],
+    ['/practice', /Practice/],
+    ['/kit', /Kit/],
+    ['/stats', /Season stats/],
+  ];
+  for (const [path, h1] of pages) {
+    await page.goto(path);
+    await expect(page.getByRole('heading', { level: 1, name: h1 })).toBeVisible();
+    await axe(page);
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await axe(page);
+    await page.emulateMedia({ colorScheme: 'light' });
+  }
+  await page.goto('/playbook');
+  await page.locator('main a[href^="/plays/"]').first().click();
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await axe(page);
+});

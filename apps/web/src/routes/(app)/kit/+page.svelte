@@ -589,4 +589,20 @@
     padding: var(--s-6);
     color: var(--text-2);
   }
+  /* Programme look: ruled kit lists under the section rules, condensed counts. */
+  :global(:root[data-look='programme']) .items {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  :global(:root[data-look='programme']) .items a {
+    padding-inline: var(--s-1);
+    border-bottom-color: var(--rule-soft);
+  }
+  :global(:root[data-look='programme']) .summary strong {
+    font-family: var(--font-cond);
+    font-weight: 900;
+    font-size: 1.25rem;
+  }
 </style>
