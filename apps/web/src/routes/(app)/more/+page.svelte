@@ -162,4 +162,25 @@
     width: 14px;
     height: 14px;
   }
+  /* Programme look (docs/design.md §Looks): ruled lists and sections with wide-caps headings
+     instead of boxes. */
+  :global(:root[data-look='programme']) .menu {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    border-top: 2px solid var(--rule);
+  }
+  :global(:root[data-look='programme']) .menu a {
+    padding-inline: var(--s-1);
+    border-color: var(--rule-soft);
+  }
+  :global(:root[data-look='programme']) .pad {
+    padding: var(--s-3) 0 0;
+    background: transparent;
+    border: 0;
+    border-top: 2px solid var(--rule);
+    border-radius: 0;
+    box-shadow: none;
+  }
 </style>

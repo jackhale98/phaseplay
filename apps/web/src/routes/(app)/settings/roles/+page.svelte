@@ -436,4 +436,23 @@
   .grow {
     flex: 1;
   }
+  /* Programme look (docs/design.md §Looks): ruled lists and sections with wide-caps headings
+     instead of boxes. */
+  :global(:root[data-look='programme']) .list.card,
+  :global(:root[data-look='programme']) .base {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  :global(:root[data-look='programme']) .base {
+    padding-inline: 0;
+  }
+  :global(:root[data-look='programme']) .list li {
+    padding-inline: var(--s-1);
+  }
+  :global(:root[data-look='programme']) .list li + li,
+  :global(:root[data-look='programme']) .base div + div {
+    border-color: var(--rule-soft);
+  }
 </style>

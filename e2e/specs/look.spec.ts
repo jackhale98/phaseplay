@@ -145,7 +145,7 @@ test('players only see the switch with the preview link, and it only changes the
   await expect(team.owner.page.locator('html')).not.toHaveAttribute('data-look', /./);
 });
 
-test('playbook, practice, kit and stats in the new look are accessible in light and dark', async ({
+test('playbook, practice, kit, stats, More and settings in the new look are accessible in light and dark', async ({
   page,
   context,
   axe,
@@ -161,6 +161,13 @@ test('playbook, practice, kit and stats in the new look are accessible in light 
     ['/practice', /Practice/],
     ['/kit', /Kit/],
     ['/stats', /Season stats/],
+    ['/more', /More/],
+    ['/settings/team', /Team settings/],
+    ['/settings/account', /Account/],
+    ['/settings/notifications', /Notifications/],
+    ['/settings/roles', /Roles and permissions/],
+    ['/settings/calendar', /Team calendar/],
+    ['/settings/audit', /Audit log/],
   ];
   for (const [path, h1] of pages) {
     await page.goto(path);

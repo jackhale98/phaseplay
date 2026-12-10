@@ -348,4 +348,36 @@
   .feeds :global(.ghost) {
     color: var(--danger);
   }
+  /* Programme look (docs/design.md §Looks): ruled lists and sections with wide-caps headings
+     instead of boxes. */
+  :global(:root[data-look='programme']) .pad {
+    padding: var(--s-3) 0 0;
+    background: transparent;
+    border: 0;
+    border-top: 2px solid var(--rule);
+    border-radius: 0;
+    box-shadow: none;
+  }
+  :global(:root[data-look='programme']) .pad.made {
+    padding: var(--s-5);
+    background: var(--surface);
+    border: 2px solid var(--rule);
+  }
+  :global(:root[data-look='programme']) .h {
+    font-family: var(--font-wide);
+    font-weight: 800;
+    font-size: 0.8125rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+  :global(:root[data-look='programme']) .feeds {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  :global(:root[data-look='programme']) .feeds li {
+    padding-inline: var(--s-1);
+    border-color: var(--rule-soft);
+  }
 </style>

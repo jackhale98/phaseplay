@@ -397,4 +397,36 @@
     font-size: var(--t-12);
     margin-top: var(--s-2);
   }
+  /* Programme look (docs/design.md §Looks): ruled lists and sections with wide-caps headings
+     instead of boxes. */
+  :global(:root[data-look='programme']) .pad {
+    padding: var(--s-3) 0 0;
+    background: transparent;
+    border: 0;
+    border-top: 2px solid var(--rule);
+    border-radius: 0;
+    box-shadow: none;
+  }
+  :global(:root[data-look='programme']) .h {
+    font-family: var(--font-wide);
+    font-weight: 800;
+    font-size: 0.8125rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+  :global(:root[data-look='programme']) .devices,
+  :global(:root[data-look='programme']) .topics {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  :global(:root[data-look='programme']) .topics li,
+  :global(:root[data-look='programme']) .devices li {
+    border-color: var(--rule-soft);
+  }
+  :global(:root[data-look='programme']) .switch-row,
+  :global(:root[data-look='programme']) .devices li {
+    padding-inline: var(--s-1);
+  }
 </style>
