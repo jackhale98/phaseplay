@@ -84,4 +84,17 @@
       grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     }
   }
+  /* Programme look: a ruled line-up under wide-caps headings. */
+  :global(:root[data-look='programme']) .lh {
+    padding-bottom: 6px;
+    border-bottom: 2px solid var(--rule);
+    font-family: var(--font-wide);
+    font-weight: 800;
+    font-size: 0.8125rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+  :global(:root[data-look='programme']) .rows {
+    gap: 0 var(--s-5);
+  }
 </style>

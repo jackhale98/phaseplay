@@ -291,4 +291,63 @@
       max-width: 128px;
     }
   }
+  /* Programme look (docs/design.md §Looks): square number boards on the pitch; the bench and list
+     read as a ruled programme line-up with big condensed numbers. */
+  :global(:root[data-look='programme']) .pitch .disc {
+    border-radius: var(--r-md);
+    font-family: var(--font-cond);
+    font-weight: 900;
+    font-size: 1.375rem;
+  }
+  :global(:root[data-look='programme']) .pitch.filled .disc {
+    border: 0;
+    box-shadow:
+      inset 0 -4px 0 var(--secondary, #f2c230),
+      0 1px 3px rgb(0 0 0 / 0.35);
+  }
+  :global(:root[data-look='programme']) .pitch .nm {
+    border-radius: var(--r-sm);
+  }
+  :global(:root[data-look='programme']) .row {
+    min-height: 52px;
+    padding: var(--s-2) var(--s-1);
+    border: 0;
+    border-bottom: 1px solid var(--rule-soft);
+    border-radius: 0;
+    background: transparent;
+  }
+  :global(:root[data-look='programme']) .row .disc {
+    width: 44px;
+    border: 0;
+    border-radius: var(--r-sm);
+    font-family: var(--font-cond);
+    font-weight: 900;
+    font-size: 1.75rem;
+  }
+  :global(:root[data-look='programme']) .row.filled .disc {
+    background: transparent;
+    color: var(--text);
+  }
+  :global(:root[data-look='programme']) .row:not(.filled) .disc {
+    border: 1.5px dashed var(--border-strong);
+    font-size: 1.25rem;
+  }
+  :global(:root[data-look='programme']) .row.me {
+    background: var(--accent-softer);
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+  :global(:root[data-look='programme']) .row.flagged {
+    box-shadow: inset 3px 0 0 var(--warn);
+  }
+  :global(:root[data-look='programme']) .row.over {
+    box-shadow: inset 0 0 0 2px var(--accent);
+  }
+  :global(:root[data-look='programme']) .you {
+    border-radius: var(--r-sm);
+  }
+  @media (min-width: 768px) {
+    :global(:root[data-look='programme']) .pitch .disc {
+      font-size: 1.75rem;
+    }
+  }
 </style>

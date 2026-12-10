@@ -97,6 +97,23 @@ test('owners can switch this device to the new look; it sticks and changes nothi
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
   await axe(page);
 
+  // Team sheet (pitch and list), match mode and the summary.
+  await openTeam(page, team.teamId, `/events/${match}/sheet`);
+  await expect(page.getByRole('region', { name: 'Starting XV' })).toBeVisible();
+  await axe(page);
+  await page.getByRole('radio', { name: 'List' }).click();
+  await expect(page.getByRole('heading', { name: 'Starting XV' })).toBeVisible();
+  await axe(page);
+  await openTeam(page, team.teamId, `/events/${match}/match`);
+  await expect(page.getByRole('timer')).toBeVisible();
+  await axe(page);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await axe(page);
+  await page.emulateMedia({ colorScheme: 'light' });
+  await openTeam(page, team.teamId, `/events/${match}/match/summary`);
+  await expect(page.getByRole('region', { name: 'Final score' })).toBeVisible();
+  await axe(page);
+
   // Back to the current look.
   await openTeam(page, team.teamId, '/more');
   await page

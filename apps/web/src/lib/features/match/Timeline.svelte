@@ -138,4 +138,12 @@
   .empty {
     padding: var(--s-4) 0;
   }
+  /* Programme look: a wide-caps heading, like the other sections. */
+  :global(:root[data-look='programme']) .h {
+    font-family: var(--font-wide);
+    font-weight: 800;
+    font-size: 0.8125rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
 </style>

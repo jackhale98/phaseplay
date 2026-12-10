@@ -232,6 +232,8 @@
   --r-sm: 2px;
   --r-md: 3px;
   --r-lg: 4px;
+  /* Pills and round buttons square off too; dots and avatars use 50% and stay round. */
+  --r-full: 4px;
   --e-1: none;
   --e-2: 0 1px 0 var(--border);
   --font-cond: 'PP Condensed', var(--font);

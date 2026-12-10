@@ -157,4 +157,17 @@
       justify-content: space-around;
     }
   }
+  /* Programme look: the bench as a ruled list under a wide-caps heading. */
+  :global(:root[data-look='programme']) .bh {
+    padding-bottom: 6px;
+    border-bottom: 2px solid var(--rule);
+    font-family: var(--font-wide);
+    font-weight: 800;
+    font-size: 0.8125rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+  :global(:root[data-look='programme']) .blist {
+    gap: 0 var(--s-5);
+  }
 </style>

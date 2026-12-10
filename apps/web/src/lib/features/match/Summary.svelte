@@ -809,4 +809,56 @@
     margin: 0 auto;
     border-radius: var(--r-md);
   }
+  /* Programme look (docs/design.md §Looks): the score on the team-colour band with hoops, and
+     ruled sections with wide-caps headings instead of cards. */
+  :global(:root[data-look='programme']) .score {
+    background: var(--accent);
+    color: var(--on-accent);
+    border: 0;
+    border-radius: var(--r-lg);
+    box-shadow: inset 0 -6px 0 var(--hoop);
+    padding-bottom: calc(var(--s-5) + 6px);
+  }
+  :global(:root[data-look='programme']) .tm,
+  :global(:root[data-look='programme']) .vs small {
+    color: var(--on-accent);
+  }
+  :global(:root[data-look='programme']) .tm {
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+  :global(:root[data-look='programme']) .pts {
+    font-family: var(--font-cond);
+    font-weight: 900;
+    font-size: clamp(3.5rem, 16vw, 5.5rem);
+    line-height: 0.9;
+  }
+  :global(:root[data-look='programme']) .res,
+  :global(:root[data-look='programme']) .res.win,
+  :global(:root[data-look='programme']) .res.loss {
+    background: transparent;
+    border: 1.5px solid var(--on-accent);
+    color: var(--on-accent);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    font-size: var(--t-12);
+  }
+  :global(:root[data-look='programme']) .cols {
+    gap: var(--s-6);
+  }
+  :global(:root[data-look='programme']) .sec {
+    padding: var(--s-3) 0 0;
+    background: transparent;
+    border: 0;
+    border-top: 2px solid var(--rule);
+    border-radius: 0;
+    box-shadow: none;
+  }
+  :global(:root[data-look='programme']) .sec h2 {
+    font-family: var(--font-wide);
+    font-weight: 800;
+    font-size: 0.8125rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
 </style>

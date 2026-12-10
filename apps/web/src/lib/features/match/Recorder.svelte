@@ -990,4 +990,42 @@
       animation: none;
     }
   }
+  /* Programme look (docs/design.md §Looks): a condensed clock, the scoreboard on the team-colour
+     band with hoops, and ink-ruled action buttons with caps labels. */
+  :global(:root[data-look='programme']) .time {
+    font-family: var(--font-cond);
+    font-weight: 900;
+    font-size: clamp(5rem, 30vw, 11rem);
+    letter-spacing: 0;
+  }
+  :global(:root[data-look='programme']) .board {
+    background: var(--accent);
+    color: var(--on-accent);
+    border: 0;
+    box-shadow: inset 0 -5px 0 var(--hoop);
+    padding-bottom: calc(var(--s-3) + 5px);
+  }
+  :global(:root[data-look='programme']) .board .tm,
+  :global(:root[data-look='programme']) .mid small {
+    color: var(--on-accent);
+  }
+  :global(:root[data-look='programme']) .board .tm {
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    font-size: var(--t-14);
+  }
+  :global(:root[data-look='programme']) .sc {
+    font-family: var(--font-cond);
+    font-weight: 900;
+    font-size: 3rem;
+  }
+  :global(:root[data-look='programme']) .act {
+    border: 1.5px solid var(--rule);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    font-size: var(--t-14);
+  }
+  :global(:root[data-look='programme']) .act.primary {
+    border-color: var(--accent);
+  }
 </style>
