@@ -32,6 +32,13 @@ name = "RL_AUTH"
 namespace_id = "1001"
 simple = { limit = 30, period = 60 }
 
+# Per-invocation caps (Workers Paid). They stop one runaway request or cron from burning CPU
+# or looping on fetch/D1 calls. Each was well under the old Free limits (10 ms CPU, 50 external
+# and 1,000 internal subrequests). Only enforced on Cloudflare, not in local dev.
+[limits]
+cpu_ms = 200
+subrequests = 1000
+
 [triggers]
 crons = ["17 3 * * *", "*/5 * * * *", "* * * * *"]
 
@@ -81,5 +88,8 @@ namespace_id = "1003"
 simple = { limit = 30, period = 60 }
 [env.production.triggers]
 crons = ["17 3 * * *", "*/5 * * * *", "* * * * *"]
+[env.production.limits]
+cpu_ms = 200
+subrequests = 1000
 [env.production.observability]
 enabled = true
