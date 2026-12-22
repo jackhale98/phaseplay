@@ -1163,6 +1163,89 @@ describe('an invite never gives more than its holder could hand out', () => {
   });
 });
 
+describe('replies and line-ups are never lost or sent out by surprise', () => {
+  it('a full sync keeps old replies to events that are still ahead', async () => {
+    const a = await fixtureTeam();
+    const t = `/api/v1/teams/${a.teamId}`;
+    const past = uuidv7();
+    await call('POST', `${t}/events`, {
+      cookie: a.owner.cookie,
+      body: { id: past, type: 'social', title: 'Old', startsAt: Date.now() - 200 * 86400e3 },
+    });
+    for (const ev of [a.eventId, past])
+      await call('PUT', `${t}/events/${ev}/rsvps/${a.player.memberId}`, {
+        cookie: a.player.cookie,
+        body: { status: 'yes' },
+      });
+    // Both given five months ago.
+    await env.DB.prepare('UPDATE rsvps SET updated_at = ? WHERE team_id = ?')
+      .bind(Date.now() - 150 * 86400e3, a.teamId)
+      .run();
+    for (const who of [a.player, a.coach]) {
+      const s = await sync(a.teamId, who.cookie);
+      expect(s.body.rsvps.map((r) => r.eventId)).toEqual([a.eventId]);
+      expect(s.body.rsvpCounts).toEqual({ [a.eventId]: { yes: 1, no: 0, maybe: 0 } });
+    }
+  });
+
+  it('a full sync keeps old answers to a proposal that is still open', async () => {
+    const a = await fixtureTeam();
+    const t = `/api/v1/teams/${a.teamId}`;
+    const id = uuidv7();
+    const option = { id: uuidv7(), startsAt: Date.now() + 30 * 86400e3 };
+    const made = await call('POST', `${t}/events`, {
+      cookie: a.owner.cookie,
+      body: {
+        id,
+        type: 'match',
+        format: '15s',
+        title: 'Friendly',
+        status: 'proposed',
+        startsAt: option.startsAt,
+        options: [option],
+      },
+    });
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    await env.DB.prepare(
+      `INSERT INTO proposal_answers (option_id, event_id, team_id, member_id, answer, updated_at)
+       VALUES (?, ?, ?, ?, 'in', ?)`,
+    )
+      .bind(option.id, id, a.teamId, a.player.memberId, Date.now() - 150 * 86400e3)
+      .run();
+    const s = await call('GET', `${t}/sync?since=0&caps=proposals`, { cookie: a.player.cookie });
+    expect(s.body.answers.map((x: { optionId: string }) => x.optionId)).toEqual([option.id]);
+    expect(s.body.answerCounts[option.id]).toEqual({ in: 1, cant: 0 });
+  });
+
+  it('publish refuses a line-up the coach has not seen', async () => {
+    const a = await fixtureTeam();
+    const url = `/api/v1/teams/${a.teamId}/sheets/${a.sheetId}`;
+    const publish = (ifMatch?: number) =>
+      call('POST', `${url}/publish`, { cookie: a.coach.cookie, ifMatch });
+    const s0 = await sync(a.teamId, a.coach.cookie);
+    const seen = s0.body.sheets.find((x) => x.id === a.sheetId)!;
+    const put = await call('PUT', url, {
+      cookie: a.owner.cookie,
+      ifMatch: seen.version,
+      body: {
+        eventId: a.eventId,
+        format: '15s',
+        replacements: 8,
+        slots: { '9': a.player.memberId },
+        captainId: null,
+        viceId: null,
+      },
+    });
+    const stale = await publish(seen.version);
+    expect(stale.status).toBe(409);
+    expect(stale.body.error.latest).toMatchObject({ version: put.body.sheet.version });
+    expect(stale.body.error.latest.publishedAt).toBeNull();
+    expect((await publish(put.body.sheet.version)).status).toBe(200);
+    // Builds from before the check send no version.
+    expect((await publish()).status).toBe(200);
+  });
+});
+
 describe('archive and hidden templates', () => {
   it('coaches archive and restore plays and drills; sync carries archivedAt', async () => {
     const a = await fixtureTeam();

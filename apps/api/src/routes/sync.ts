@@ -66,24 +66,33 @@ const GAME_TYPES = typesInCategory('games')
 const PLAYERS_SEE = `(SELECT rsvp_visibility FROM teams WHERE id = ?1) = 'all' OR ((SELECT rsvp_visibility FROM teams WHERE id = ?1) = 'games' AND event_id IN (SELECT id FROM events WHERE team_id = ?1 AND type IN (${GAME_TYPES})))`;
 /** A full sync only carries dates and answers of proposals still open (not confirmed or dropped). */
 const OPEN_PROPOSAL = `event_id IN (SELECT id FROM events WHERE team_id = ?1 AND status = 'proposed' AND deleted_at IS NULL)`;
-/** First sync only fetches recent RSVP history to keep payloads small. */
+/** A full sync leaves out replies to events that finished long ago, to keep payloads small. */
 const FULL_WINDOW_MS = 120 * 86400e3;
+/**
+ * Which replies to send. A full sync goes by the event's date as well as the reply's: a "yes" given
+ * months before a game that's still to come must be there. Two statements rather than one `OR`, so
+ * the every-minute delta keeps using the (team_id, updated_at) index.
+ */
+const REPLIES = {
+  full: `(updated_at > ?5 OR event_id IN (SELECT id FROM events WHERE team_id = ?1 AND starts_at > ?5))`,
+  delta: `updated_at > max(?2, ?5)`,
+};
 
-const SYNC_SQL = `SELECT
+const syncSql = (replies: string) => `SELECT
   (SELECT ${jsonObject(TEAM_COLS)} FROM teams WHERE id = ?1) AS team,
   ${arr(MEMBER_COLS, `memberships WHERE team_id = ?1 AND updated_at > ?2 AND (?3 = 1 OR status != 'pending') AND (?2 > 0 OR status != 'removed')`)} AS members,
   ${arr('id, team_id, name, starts_on, ends_on, updated_at, deleted_at', `seasons WHERE team_id = ?1 AND updated_at > ?2 AND (?2 > 0 OR deleted_at IS NULL)`)} AS seasons,
   ${arr(EVENT_COLS, `events WHERE team_id = ?1 AND updated_at > ?2 AND (?2 > 0 OR (deleted_at IS NULL AND status != 'dropped')) AND (?10 = 1 OR status != 'proposed')`)} AS events,
-  ${arr(RSVP_COLS, `rsvps WHERE team_id = ?1 AND updated_at > max(?2, ?5) AND (?3 = 1 OR member_id = ?4 OR ${PLAYERS_SEE})`)} AS rsvps,
+  ${arr(RSVP_COLS, `rsvps WHERE team_id = ?1 AND ${replies} AND (?3 = 1 OR member_id = ?4 OR ${PLAYERS_SEE})`)} AS rsvps,
   (SELECT json_group_array(json_object('event_id', event_id, 'yes', y, 'no', n, 'maybe', m)) FROM (
      SELECT event_id, sum(status = 'yes') AS y, sum(status = 'no') AS n, sum(status = 'maybe') AS m FROM rsvps
-     WHERE team_id = ?1 AND event_id IN (SELECT event_id FROM rsvps WHERE team_id = ?1 AND updated_at > max(?2, ?5))
+     WHERE team_id = ?1 AND event_id IN (SELECT event_id FROM rsvps WHERE team_id = ?1 AND ${replies})
      GROUP BY event_id)) AS counts,
   ${arr(OPTION_COLS, `event_options WHERE ?10 = 1 AND team_id = ?1 AND updated_at > ?2 AND (?2 > 0 OR (deleted_at IS NULL AND ${OPEN_PROPOSAL}))`)} AS options,
-  ${arr(ANSWER_COLS, `proposal_answers WHERE ?10 = 1 AND team_id = ?1 AND updated_at > max(?2, ?5) AND (?2 > 0 OR ${OPEN_PROPOSAL}) AND (?3 = 1 OR member_id = ?4 OR ${PLAYERS_SEE})`)} AS answers,
+  ${arr(ANSWER_COLS, `proposal_answers WHERE ?10 = 1 AND team_id = ?1 AND updated_at > ?2 AND (?2 > 0 OR ${OPEN_PROPOSAL}) AND (?3 = 1 OR member_id = ?4 OR ${PLAYERS_SEE})`)} AS answers,
   (SELECT json_group_array(json_object('option_id', option_id, 'in', y, 'cant', n)) FROM (
      SELECT option_id, sum(answer = 'in') AS y, sum(answer = 'cant') AS n FROM proposal_answers
-     WHERE ?10 = 1 AND team_id = ?1 AND event_id IN (SELECT event_id FROM proposal_answers WHERE team_id = ?1 AND updated_at > max(?2, ?5))
+     WHERE ?10 = 1 AND team_id = ?1 AND event_id IN (SELECT event_id FROM proposal_answers WHERE team_id = ?1 AND updated_at > ?2) AND (?2 > 0 OR ${OPEN_PROPOSAL})
      GROUP BY option_id)) AS answer_counts,
   ${arr(SHEET_COLS, `team_sheets WHERE team_id = ?1 AND updated_at > ?2 AND (?6 = 1 OR published IS NOT NULL)`)} AS sheets,
   ${arr(ROLE_COLS, `team_roles WHERE team_id = ?1 AND updated_at > ?2 AND (?2 > 0 OR deleted_at IS NULL)`)} AS roles,
@@ -92,6 +101,7 @@ const SYNC_SQL = `SELECT
   ${arr(PLAN_COLS, `practice_plans WHERE team_id = ?1 AND updated_at > ?2 AND (?2 > 0 OR deleted_at IS NULL) AND (?9 = 1 OR visibility = 'team' OR deleted_at IS NOT NULL OR ?2 > 0)`)} AS plans,
   ${arr(ITEM_COLS, `inventory_items WHERE team_id = ?1 AND updated_at > ?2 AND (?2 > 0 OR deleted_at IS NULL)`)} AS items,
   ${arr(HANDOFF_COLS, `inventory_handoffs WHERE team_id = ?1 AND (resolved_at IS NULL OR (?2 > 0 AND updated_at > ?2))`)} AS handoffs`;
+const SYNC_SQL = { full: syncSql(REPLIES.full), delta: syncSql(REPLIES.delta) };
 
 /**
  * A row a player can no longer see (made coach-only since their last sync) is sent as a bare
@@ -129,7 +139,7 @@ export function syncRoutes(app: Hono<AppEnv>) {
     const kit = can(p, 'inventory.manage');
     const notes = baseCan(me.role, 'availability.view', p.overrides);
     const row = await c.var.db
-      .prepare(SYNC_SQL)
+      .prepare(since ? SYNC_SQL.delta : SYNC_SQL.full)
       .bind(
         me.teamId,
         since,

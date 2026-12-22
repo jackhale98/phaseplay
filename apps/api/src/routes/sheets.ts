@@ -69,6 +69,9 @@ export function sheetRoutes(app: Hono<AppEnv>) {
     const me = c.var.member;
     const id = c.req.param('sheetId')!;
     const t = now();
+    // The version the coach was looking at: never send out a line-up they haven't seen. (Builds
+    // from before this check send none.)
+    const version = ifMatch(c);
     // The snapshot is built in SQL from the row being published, so it can't race an edit.
     const [res] = await c.var.db.batch([
       c.var.db
@@ -77,13 +80,13 @@ export function sheetRoutes(app: Hono<AppEnv>) {
              published = json_object('format', format, 'replacements', replacements, 'slots', json(slots),
                'captainId', captain_id, 'viceId', vice_id, 'publishedAt', ?1),
              published_at = ?1, version = version + 1, updated_at = ?1
-           WHERE id = ?2 AND team_id = ?3
+           WHERE id = ?2 AND team_id = ?3 AND (?4 IS NULL OR version = ?4)
            RETURNING ${SHEET_COLS},
              (SELECT json_object('id', e.id, 'title', e.title, 'type', e.type, 'opponent', e.opponent,
                 'short_name', (SELECT short_name FROM teams WHERE id = e.team_id))
               FROM events e WHERE e.id = team_sheets.event_id) AS event`,
         )
-        .bind(t, id, me.teamId),
+        .bind(t, id, me.teamId, version),
       c.var.db
         // Only record the version if the publish above won (same batch, same transaction).
         .prepare(
@@ -93,7 +96,16 @@ export function sheetRoutes(app: Hono<AppEnv>) {
         .bind(t, id, me.teamId),
     ]);
     const row = res?.results[0] as Record<string, unknown> | undefined;
-    if (!row) throw notFound('Team sheet not found');
+    if (!row) {
+      const current = await c.var.db
+        .prepare(`SELECT ${SHEET_COLS} FROM team_sheets WHERE id = ? AND team_id = ?`)
+        .bind(id, me.teamId)
+        .first();
+      if (!current) throw notFound('Team sheet not found');
+      throw new HttpError(409, 'conflict', 'Someone else changed this team sheet', {
+        latest: sheetFromRow(current, false),
+      });
+    }
     const event = parseJson<Parameters<typeof sheetPublished>[1] | null>(
       row.event as string | null,
       null,
