@@ -28,6 +28,8 @@ export type TeamSnapshot = {
   /** When this copy was last rebuilt from a full sync, and by which app build (self-healing). */
   fullAt?: number;
   appVersion?: string;
+  /** Counts writes to the stored copy, so a sync can tell whether anything landed meanwhile. */
+  rev?: number;
   team: Team;
   me: Member;
   rows: {

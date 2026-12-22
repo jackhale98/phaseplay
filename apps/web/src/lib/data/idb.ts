@@ -17,6 +17,14 @@ export type OutboxEntry = {
    * only through this device's own successful writes), so another person's change is a 409.
    */
   baseVersion?: number | null;
+  /** What the row looks like once this write has landed, when that isn't simply `body`. */
+  expect?: Record<string, unknown>;
+  /** Sent before with no answer, and it would have changed the row: it may have landed. */
+  tried?: boolean;
+  /** Drop this if an earlier queued change to the same row fails (publishing a sheet that didn't save). */
+  needsEarlier?: boolean;
+  /** The local draft (`docs` key) this write carries. It's kept until the write lands. */
+  draft?: DraftRef;
   /** Applied to the cache optimistically and re-applied after every sync until sent. */
   optimistic?: Optimistic[];
   label: string;
@@ -24,6 +32,9 @@ export type OutboxEntry = {
   attempts: number;
   nextAt: number;
 };
+
+/** A draft as written at `at`: a newer one under the same key has changes this write doesn't. */
+export type DraftRef = { key: string; at: number };
 
 export type VersionedEntity = 'events' | 'sheets' | 'plays' | 'drills' | 'plans' | 'items';
 export type Optimistic =
@@ -88,8 +99,32 @@ export const kv = {
 export async function saveSnapshot(s: TeamSnapshot): Promise<void> {
   await (await db()).put('teams', s, s.teamId);
 }
+/**
+ * Change a stored snapshot in one transaction, so a sync, a finished write and other tabs can't
+ * overwrite each other's work. `fn` returns what to store, or undefined to leave it alone.
+ */
+export async function updateSnapshot(
+  teamId: string,
+  fn: (stored: TeamSnapshot | undefined) => TeamSnapshot | undefined,
+): Promise<TeamSnapshot | undefined> {
+  const tx = (await db()).transaction('teams', 'readwrite');
+  const stored = await tx.store.get(teamId);
+  const next = fn(stored);
+  if (next) await tx.store.put({ ...next, rev: (stored?.rev ?? 0) + 1 }, teamId);
+  await tx.done;
+  return next;
+}
 export async function loadSnapshot(teamId: string): Promise<TeamSnapshot | undefined> {
   return (await db()).get('teams', teamId);
+}
+
+/** A write has landed: its draft is no longer needed, unless it has been edited since. */
+export async function dropDraft({ key, at }: DraftRef): Promise<void> {
+  const tx = (await db()).transaction('docs', 'readwrite');
+  const doc = await tx.store.get(key);
+  if (doc && ((doc.value as { updatedAt?: number })?.updatedAt ?? 0) <= at)
+    await tx.store.delete(key);
+  await tx.done;
 }
 
 export async function clearAll() {
