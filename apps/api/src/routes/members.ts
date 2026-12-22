@@ -40,6 +40,24 @@ export function memberRoutes(app: Hono<AppEnv>) {
     return memberFromRow(row);
   };
 
+  /**
+   * After a role change, end the live links someone made that their new role couldn't make
+   * (`keep` lists what it can): otherwise they could rejoin above their role with their own link.
+   */
+  const endInvitesBy = (
+    db: D1Database,
+    teamId: string,
+    userId: string | null,
+    t: number,
+    keep: { join: Role[]; relink: Role[] },
+  ) =>
+    db
+      .prepare(
+        `UPDATE invites SET revoked_at = ? WHERE team_id = ? AND created_by = ? AND revoked_at IS NULL
+           AND role NOT IN (SELECT value FROM json_each(CASE kind WHEN 'join' THEN ? ELSE ? END))`,
+      )
+      .bind(t, teamId, userId, JSON.stringify(keep.join), JSON.stringify(keep.relink));
+
   route(app, 'members.update', async (c) => {
     const me = c.var.member;
     const input = await body(c, MemberUpdate);
@@ -99,15 +117,22 @@ export function memberRoutes(app: Hono<AppEnv>) {
       vals.push(JSON.stringify(input.roleIds));
     }
     if (!sets.length) return c.json({ ok: true });
+    const t = now();
     const stmts = [
       c.var.db
         .prepare(
           `UPDATE memberships SET ${sets.join(', ')}, updated_at = ? WHERE id = ? AND team_id = ?`,
         )
-        .bind(...vals, now(), target.id, me.teamId),
+        .bind(...vals, t, target.id, me.teamId),
     ];
-    if (input.role !== undefined && input.role !== target.role)
+    if (input.role !== undefined && input.role !== target.role) {
+      const role = input.role as Role;
+      const next = { role, overrides: perms.overrides };
       stmts.push(
+        endInvitesBy(c.var.db, me.teamId, target.userId, t, {
+          join: invitableRoles(role),
+          relink: ROLES.filter((r) => canRelink(next, r)),
+        }),
         auditStmt(c.var.db, {
           teamId: me.teamId,
           actorId: me.userId,
@@ -117,6 +142,7 @@ export function memberRoutes(app: Hono<AppEnv>) {
           meta: { name: target.displayName, from: target.role, to: input.role },
         }),
       );
+    }
     if (
       input.roleIds !== undefined &&
       JSON.stringify(input.roleIds) !== JSON.stringify(target.roleIds)
@@ -149,9 +175,10 @@ export function memberRoutes(app: Hono<AppEnv>) {
         .bind(t, t, target.id),
       c.var.db
         .prepare(
-          `UPDATE invites SET revoked_at = ? WHERE team_id = ? AND target_member_id = ? AND revoked_at IS NULL`,
+          // Device links made for them, and every link they made themselves.
+          `UPDATE invites SET revoked_at = ? WHERE team_id = ? AND (target_member_id = ? OR created_by = ?) AND revoked_at IS NULL`,
         )
-        .bind(t, me.teamId, target.id),
+        .bind(t, me.teamId, target.id, target.userId),
       auditStmt(c.var.db, {
         teamId: me.teamId,
         actorId: me.userId,
@@ -249,12 +276,17 @@ export function memberRoutes(app: Hono<AppEnv>) {
       )
       .bind(c.var.member.teamId)
       .all();
-    // Only live invites expose their link; spent, expired or revoked ones never do.
+    // Only live invites expose their link; spent, expired or revoked ones never do. A link gives
+    // its role to whoever opens it, so it's shown only to people who may invite that role.
+    const allowed = invitableRoles(c.var.member.role);
     const t = now();
     const invites = results.map((r) => {
       const inv = inviteFromRow(r);
       const live = !inv.revokedAt && inv.expiresAt > t && inv.uses < inv.maxUses;
-      return { ...inv, path: live && r.token ? `/join#t=${r.token as string}` : null };
+      return {
+        ...inv,
+        path: live && allowed.includes(inv.role) && r.token ? `/join#t=${r.token as string}` : null,
+      };
     });
     return c.json({ invites });
   });

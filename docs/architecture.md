@@ -224,7 +224,7 @@ type Block = {
   - `style-src 'self' 'unsafe-inline'` (only if Svelte needs it)
   - HSTS (with preload), Permissions-Policy and COOP are real headers from day one.
 - **Secrets** come from `wrangler secret` only. The frontend holds none.
-- **Invite and personal calendar tokens** are 128-bit random and stored hashed (the team calendar token is stored as is, since every member is shown it). Invite tokens travel in the URL fragment (`/join#t=…`), so they never reach server logs or referrers.
+- **Invite and personal calendar tokens** are 128-bit random and stored hashed (the team calendar token is stored as is, since every member is shown it). Invite tokens travel in the URL fragment (`/join#t=…`), so they never reach server logs or referrers. The invite list shows a live link only to people who may invite that role (`invitableRoles`). Removing a member revokes every live invite and device link they made; changing their role revokes the ones the new role could not make.
 - **Validation and output:** every route validates input with shared schemas and returns only the fields the caller's role may see. For example, RSVP notes are never sent to players.
 - **Privacy:**
   - collect no email or phone, and no health data

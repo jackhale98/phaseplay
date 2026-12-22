@@ -146,7 +146,7 @@
 
   {#if active.length && !link}
     <h3 class="section-title">Active invites</h3>
-    {#if active.some((i) => !i.path)}
+    {#if active.some((i) => !i.path && roles.includes(i.role))}
       <p class="subtle">
         Links made before this update can't be shown again. Make a new one to share.
       </p>

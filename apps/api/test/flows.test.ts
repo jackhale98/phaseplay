@@ -1073,6 +1073,96 @@ describe('invite links can be copied again', () => {
   });
 });
 
+describe('an invite never gives more than its holder could hand out', () => {
+  type A = Awaited<ReturnType<typeof fixtureTeam>>;
+  const invites = (a: A) => `/api/v1/teams/${a.teamId}/invites`;
+  const make = async (a: A, cookie: string, role: string) => {
+    const r = await call('POST', invites(a), { cookie, body: { id: uuidv7(), role } });
+    expect(r.status).toBe(201);
+    return r.body as { id: string; token: string; path: string };
+  };
+  const accept = async (cookie: string, token: string) =>
+    (await call('POST', '/api/v1/invites/accept', { cookie, body: { token } })).status;
+  const setRole = async (a: A, memberId: string, role: string) =>
+    expect(
+      (
+        await call('PATCH', `/api/v1/teams/${a.teamId}/members/${memberId}`, {
+          cookie: a.owner.cookie,
+          body: { role },
+        })
+      ).status,
+    ).toBe(200);
+
+  it('lists links only for roles the caller may invite', async () => {
+    const a = await fixtureTeam();
+    const ids: Record<string, string> = {};
+    for (const role of ['admin', 'coach', 'manager', 'player'])
+      ids[role] = (await make(a, a.owner.cookie, role)).id;
+    const linksFor = async (cookie: string) => {
+      const rows = (await call('GET', invites(a), { cookie })).body.invites as {
+        id: string;
+        path: string | null;
+      }[];
+      const mine = Object.entries(ids).map(([role, id]) => [role, rows.find((i) => i.id === id)!]);
+      // Every invite is still listed, whether or not its link is shown.
+      expect(mine.every(([, i]) => i)).toBe(true);
+      return mine.filter(([, i]) => (i as { path: string | null }).path).map(([role]) => role);
+    };
+    expect(await linksFor(a.owner.cookie)).toEqual(['admin', 'coach', 'manager', 'player']);
+    expect(await linksFor(a.admin.cookie)).toEqual(['admin', 'coach', 'manager', 'player']);
+    expect(await linksFor(a.coach.cookie)).toEqual(['coach', 'manager', 'player']);
+    expect(await linksFor(a.manager.cookie)).toEqual(['manager', 'player']);
+    // A player whose team role shows invite links only ever sees player ones.
+    const roleId = uuidv7();
+    await call('PUT', `/api/v1/teams/${a.teamId}/roles/${roleId}`, {
+      cookie: a.owner.cookie,
+      body: { name: 'Recruiter', color: '#1f6f43', permissions: ['invites.view'] },
+    });
+    await call('PATCH', `/api/v1/teams/${a.teamId}/members/${a.player.memberId}`, {
+      cookie: a.owner.cookie,
+      body: { roleIds: [roleId] },
+    });
+    expect(await linksFor(a.player.cookie)).toEqual(['player']);
+  });
+
+  it('removing someone ends the join and device links they made, and nobody else’s', async () => {
+    const a = await fixtureTeam();
+    const own = await make(a, a.admin.cookie, 'admin');
+    const others = await make(a, a.owner.cookie, 'player');
+    const relink = await call(
+      'POST',
+      `/api/v1/teams/${a.teamId}/members/${a.coach.memberId}/relink`,
+      { cookie: a.admin.cookie, body: { id: uuidv7(), memberId: a.coach.memberId } },
+    );
+    expect(relink.status).toBe(201);
+    await call('DELETE', `/api/v1/teams/${a.teamId}/members/${a.admin.memberId}`, {
+      cookie: a.owner.cookie,
+    });
+    expect(await accept(a.admin.cookie, own.token)).toBe(410);
+    expect(
+      (await call('POST', '/api/v1/invites/preview', { body: { token: relink.body.token } }))
+        .status,
+    ).toBe(410);
+    // They can still be invited back with a link someone else made.
+    expect(await accept(a.admin.cookie, others.token)).toBe(200);
+    expect((await sync(a.teamId, a.admin.cookie)).body.me.role).toBe('player');
+  });
+
+  it('a lower role ends only the links it could not make; a higher one ends none', async () => {
+    const a = await fixtureTeam();
+    const adminInv = await make(a, a.admin.cookie, 'admin');
+    const playerInv = await make(a, a.admin.cookie, 'player');
+    const managerInv = await make(a, a.manager.cookie, 'manager');
+    await setRole(a, a.admin.memberId, 'coach');
+    await setRole(a, a.manager.memberId, 'coach');
+    const live = async (token: string) =>
+      (await call('POST', '/api/v1/invites/preview', { body: { token } })).status;
+    expect(await live(adminInv.token)).toBe(410);
+    expect(await live(playerInv.token)).toBe(200);
+    expect(await live(managerInv.token)).toBe(200);
+  });
+});
+
 describe('archive and hidden templates', () => {
   it('coaches archive and restore plays and drills; sync carries archivedAt', async () => {
     const a = await fixtureTeam();
