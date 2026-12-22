@@ -263,7 +263,7 @@ test('a first half that runs over keeps sin bins and halves straight', async ({ 
   // The 43:00 penalty stays in the first half, though the clock has been past 40:00 twice.
   await expect(page.getByText('All synced')).toBeVisible();
   await openTeam(page, team.teamId, `/events/${eventId}/match/summary`);
-  const pens = page.getByRole('region', { name: 'Penalties' });
+  const pens = page.getByRole('region', { name: 'Penalties', exact: true });
   await expect(pens).toContainText('1st half: 0 for, 1 against');
   await expect(pens).not.toContainText('2nd half');
 });

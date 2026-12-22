@@ -34,15 +34,16 @@ for (const s of SCREENS) {
     await page.goto('/signin');
     await page.getByRole('button', { name: /Alex Morgan/ }).click();
     await expect(page).toHaveURL(/\/home/);
-    await page.goto(s.list);
-    const href = await page.locator(`main a[href^="${s.link}"]`).first().getAttribute('href');
-    // Hold the answer back so the loading screen stays up while it's checked.
+    // Hold the answer back so the loading screen stays up while it's checked. From before the
+    // list opens, because browsing the list already fetches some of them.
     let release = () => {};
     const held = new Promise<void>((r) => (release = r));
-    await page.route(`**/api/v1/**${href}*`, async (r) => {
+    await page.route(`**/api/v1/teams/*${s.link}*`, async (r) => {
       await held;
       await r.continue();
     });
+    await page.goto(s.list);
+    const href = await page.locator(`main a[href^="${s.link}"]`).first().getAttribute('href');
     await page.goto(href + s.edit);
     const loading = page.getByRole('status').filter({ hasText: s.says });
     await expect(loading).toBeAttached();
@@ -60,7 +61,7 @@ test('an invite is accessible while it loads', async ({ page, axe }) => {
     await held;
     await r.continue();
   });
-  await page.goto('/join#not-a-real-token');
+  await page.goto('/join#t=not-a-real-token-but-the-right-shape');
   const loading = page.getByRole('status').filter({ hasText: 'Loading invite' });
   await expect(loading).toBeAttached();
   await axe(page);
