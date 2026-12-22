@@ -32,6 +32,8 @@
   let matchDay = $state(false);
   let errors = $state<Record<string, string>>({});
   let nameTouched = false;
+  /** The version the form was filled from. */
+  let base: number | undefined;
 
   $effect(() => {
     if (!open) return;
@@ -45,6 +47,7 @@
       home = item?.home ?? '';
       notes = item?.notes ?? '';
       matchDay = item?.matchDay ?? false;
+      base = item?.version;
       errors = {};
     });
   });
@@ -78,7 +81,7 @@
       errors = { tag: 'Another item already has that tag' };
       return;
     }
-    void saveItem(r.output, item).then((id) => onsaved?.(id));
+    void saveItem(r.output, item, base).then((id) => onsaved?.(id));
     open = false;
   }
 </script>

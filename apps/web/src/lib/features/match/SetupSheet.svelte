@@ -21,12 +21,18 @@
   let sinBin = $state(10);
   let reps = $state(8);
 
+  /** The settings as they are now, and as they were when the sheet opened. */
+  const now = $derived({
+    half: Math.round(cfg.halfMs / 60e3),
+    sinBin: Math.round(cfg.sinBinMs / 60e3),
+    reps: cfg.replacements,
+  });
+  let was = { half: 40, sinBin: 10, reps: 8 };
   $effect(() => {
     if (open)
       untrack(() => {
-        half = Math.round(cfg.halfMs / 60e3);
-        sinBin = Math.round(cfg.sinBinMs / 60e3);
-        reps = cfg.replacements;
+        was = now;
+        ({ half, sinBin, reps } = now);
       });
   });
 
@@ -44,9 +50,10 @@
   async function save() {
     const settings: MatchSettings = {
       ...(event.settings ?? {}),
-      halfMinutes: clamp(half, 1, 60),
-      sinBinMinutes: clamp(sinBin, 1, 20),
-      replacements: clamp(reps, 0, 12),
+      // Only what was changed here: the rest may have been set on another phone meanwhile.
+      halfMinutes: clamp(half === was.half ? now.half : half, 1, 60),
+      sinBinMinutes: clamp(sinBin === was.sinBin ? now.sinBin : sinBin, 1, 20),
+      replacements: clamp(reps === was.reps ? now.reps : reps, 0, 12),
     };
     await app.mutate({
       method: 'PATCH',

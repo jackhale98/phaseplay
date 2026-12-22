@@ -66,6 +66,7 @@
     usualStart,
     type FormValues,
   } from './schedule';
+  import { clashes } from './clash';
   import { dateInTz } from '@phaseplay/shared';
 
   type Props = {
@@ -114,6 +115,21 @@
   let checkPositions = $state(true);
   /** Saving would clear answers on dates that were removed or moved to another day. */
   let lossNote = $state<string | null>(null);
+  /**
+   * The event (and a proposal's dates) as the form was filled from. A sync can change the event
+   * while the form is open: what I changed is what differs from this, not from the latest copy.
+   */
+  let opened = $state.raw<{ event: TeamEvent; options: ProposalOption[] } | null>(null);
+  /** Someone else changed the same parts meanwhile (as of this version of the event). */
+  let clash = $state<{ note: string; version: number; parts: string[] } | null>(null);
+  const datesOf = (id: string) =>
+    optionsOf(app.snap, id).map((o) => ({
+      id: o.id,
+      startsAt: o.startsAt,
+      meetAt: o.meetAt,
+      endsAt: o.endsAt,
+      timeTbd: isTimeTbd(o),
+    }));
   const editingProposal = $derived(!!event && event.status === 'proposed');
   const seriesMode = $derived(inSeries && scope === 'series' && !!series);
 
@@ -241,7 +257,9 @@
       targetTouched = false;
       checkPositions = true;
       lossNote = null;
+      clash = null;
       stash = null;
+      opened = event ? { event, options: datesOf(event.id) } : null;
       if (event) {
         v = fromEvent(event);
         if (event.status === 'proposed') loadProposal(event);
@@ -300,7 +318,7 @@
     !!event &&
       !editingProposal &&
       newStart !== null &&
-      isMove(event, { startsAt: newStart, timeTbd: tbd }, tz),
+      isMove(opened?.event ?? event, { startsAt: newStart, timeTbd: tbd }, tz),
   );
   const proposable = $derived(canPropose(v.type) && !seriesMode && (!editing || editingProposal));
   const asProposal = $derived(proposable && proposed);
@@ -509,6 +527,36 @@
     return true;
   }
 
+  /**
+   * Save only what was changed here. Changes to different things are kept side by side; if someone
+   * else changed the same thing, say so and wait for a second "Save". Returns whether it saved.
+   */
+  async function saveEdit(
+    now: TeamEvent,
+    was: NonNullable<typeof opened>,
+    patch: Record<string, unknown>,
+  ): Promise<boolean> {
+    if (!Object.keys(patch).length) return true;
+    if (now.version !== was.event.version) {
+      const both = clashes(
+        { ...was.event, options: was.options },
+        { ...now, options: datesOf(now.id) },
+        patch,
+      );
+      const agreed = clash?.version === now.version ? clash.parts : [];
+      if (both.some((part) => !agreed.includes(part))) {
+        clash = {
+          parts: both,
+          version: now.version,
+          note: `Someone else changed the ${both.join(' and the ')} while you had this open. Save anyway to use yours, or cancel to keep theirs.`,
+        };
+        return false;
+      }
+    }
+    await updateEvent(now.id, patch as EventUpdate, undefined, { baseVersion: now.version });
+    return true;
+  }
+
   const orNull = (s: string) => (s.trim() ? s.trim() : null);
 
   async function submit(ev: SubmitEvent) {
@@ -539,7 +587,7 @@
       rsvpDeadline: v.deadline ? fromLocalInput(v.deadline, tz) : null,
       settings: game
         ? {
-            ...(event?.settings ?? {}),
+            ...(opened?.event.settings ?? {}),
             halfMinutes: v.halfMinutes,
             sinBinMinutes: v.sinBinMinutes,
             replacements: v.replacements,
@@ -579,28 +627,23 @@
       fields.startsAt = Math.min(...options!.map((o) => o.startsAt));
     }
     try {
-      if (event && editingProposal && proposal) {
+      const was = opened;
+      if (event && was && editingProposal && proposal) {
         const patch: Record<string, unknown> = {};
         for (const [k, val] of Object.entries(fields)) {
           if (k === 'startsAt' || k === 'meetAt' || k === 'endsAt' || k === 'timeTbd') continue;
-          const cur = (event as Record<string, unknown>)[k];
+          const cur = (was.event as Record<string, unknown>)[k];
           if (JSON.stringify(cur ?? null) !== JSON.stringify(val ?? null)) patch[k] = val;
         }
-        const prev = optionsOf(app.snap, event.id).map((o) => ({
-          id: o.id,
-          startsAt: o.startsAt,
-          meetAt: o.meetAt,
-          endsAt: o.endsAt,
-          timeTbd: isTimeTbd(o),
-        }));
         const sorted = [...proposal.options].sort((a, b) => a.startsAt - b.startsAt);
-        if (JSON.stringify(prev) !== JSON.stringify(sorted)) patch.options = proposal.options;
-        if (proposal.answerBy !== undefined && proposal.answerBy !== event.answerBy)
+        if (JSON.stringify(was.options) !== JSON.stringify(sorted))
+          patch.options = proposal.options;
+        if (proposal.answerBy !== undefined && proposal.answerBy !== was.event.answerBy)
           patch.answerBy = proposal.answerBy;
-        if (proposal.target !== event.target) patch.target = proposal.target;
-        if (proposal.checkPositions !== event.checkPositions)
+        if (proposal.target !== was.event.target) patch.target = proposal.target;
+        if (proposal.checkPositions !== was.event.checkPositions)
           patch.checkPositions = proposal.checkPositions;
-        if (Object.keys(patch).length) await updateEvent(event.id, patch as EventUpdate);
+        if (!(await saveEdit(event, was, patch))) return;
         toasts.success('Saved');
         open = false;
         onsaved?.(event.id);
@@ -644,18 +687,19 @@
           open = false;
           onsaved?.(res.updated ? event.id : null);
         }
-      } else if (event) {
-        const prevMoved = movedFrom(event.notes);
-        if (moved && markMoved) fields.notes = movedNote(event, tz, fields.notes);
+      } else if (event && was) {
+        const prevMoved = movedFrom(was.event.notes);
+        if (moved && markMoved) fields.notes = movedNote(was.event, tz, fields.notes);
         else if (prevMoved)
           fields.notes = `Moved from ${prevMoved}.${fields.notes ? `\n${fields.notes}` : ''}`;
         const patch: Record<string, unknown> = {};
         for (const [k, val] of Object.entries(fields)) {
           // Older cached rows have no timeTbd: that's "has a time".
-          const cur = k === 'timeTbd' ? isTimeTbd(event) : (event as Record<string, unknown>)[k];
+          const cur =
+            k === 'timeTbd' ? isTimeTbd(was.event) : (was.event as Record<string, unknown>)[k];
           if (JSON.stringify(cur ?? null) !== JSON.stringify(val ?? null)) patch[k] = val;
         }
-        if (Object.keys(patch).length) await updateEvent(event.id, patch as EventUpdate);
+        if (!(await saveEdit(event, was, patch))) return;
         toasts.success('Saved');
         open = false;
         onsaved?.(event.id);
@@ -709,7 +753,7 @@
     {seriesMode
       ? 'Save series'
       : editing
-        ? lossNote
+        ? lossNote || clash
           ? 'Save anyway'
           : 'Save changes'
         : asProposal
@@ -1235,6 +1279,9 @@
             </Field>
           </div>
         </details>
+      {/if}
+      {#if clash}
+        <p class="loss" role="alert">{clash.note}</p>
       {/if}
     </form>
   {/if}

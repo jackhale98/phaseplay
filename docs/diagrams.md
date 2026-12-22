@@ -127,7 +127,8 @@ type Frame = {
 
 - Undo and redo use a command pattern. A drag counts as one command.
 - Every change autosaves to IndexedDB, and syncs to the server after a 2-second debounce using `If-Match`.
-- If the server version is newer, show a non-blocking choice: **Keep mine / Take theirs / Save as copy**.
+- Saves are based on the version that was opened. If someone else has saved since, nothing more is sent and there's a non-blocking choice: **Keep mine / Take theirs / Save as copy**.
+- The draft stays in IndexedDB until its save lands, so leaving without choosing (or a save that fails after leaving) loses nothing: opening the editor again shows the draft and the same choice.
 
 ## Viewer (players)
 

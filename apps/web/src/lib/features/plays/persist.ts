@@ -57,6 +57,48 @@ function normaliseDrill(d: DrillFull): DrillFull {
   }
 }
 
+/** A local draft. It's there exactly while it has changes the server hasn't accepted. */
+export type Draft = {
+  /** The server version it was drawn on (missing on drafts from older builds). */
+  base?: number;
+  updatedAt: number;
+};
+export type Opened = {
+  /** Open the draft rather than the server's copy. */
+  draft: boolean;
+  /** The server version of what's opened. */
+  base: number | undefined;
+  /** `save`: send the draft. `choose`: someone else has saved since; ask. */
+  next: 'nothing' | 'save' | 'choose';
+};
+
+const BEFORE_ALL = -1;
+
+/** What to open in the editor when there may be a draft on this device. */
+export async function openDraft(
+  entity: 'plays' | 'drills',
+  id: string,
+  draft: Draft | undefined,
+  server: { version: number; updatedAt: number } | null,
+  same: () => boolean,
+): Promise<Opened> {
+  if (!draft) return { draft: false, base: server?.version, next: 'nothing' };
+  if (!server) return { draft: true, base: draft.base, next: 'nothing' };
+  const base = draft.base === undefined ? undefined : await app.ownVersion(entity, id, draft.base);
+  // Drawn on this version, or on a later one than the copy we could load (offline).
+  if (base !== undefined && base >= server.version) return { draft: true, base, next: 'save' };
+  // Older builds kept drafts after saving them: only one newer than the server's copy counts.
+  const key = entity === 'plays' ? playDraftKey(id) : drillDraftKey(id);
+  if (same() || (base === undefined && draft.updatedAt <= server.updatedAt)) {
+    await docDel(key);
+    return { draft: false, base: server.version, next: 'nothing' };
+  }
+  if (base !== undefined) return { draft: true, base, next: 'choose' };
+  // Give an older build's draft a base before every version, so it keeps asking until it's settled.
+  await docPut(key, { ...draft, base: BEFORE_ALL });
+  return { draft: true, base: BEFORE_ALL, next: 'choose' };
+}
+
 /** Resolve once a team is selected (deep links select it just after boot). */
 export async function whenTeam(timeoutMs = 10_000): Promise<string | null> {
   const t0 = Date.now();

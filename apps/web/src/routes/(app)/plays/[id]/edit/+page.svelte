@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { uuidv7, type Play, type PlayFull } from '@phaseplay/shared';
   import { migratePlay } from '@phaseplay/diagram/migrate';
   import { app } from '#lib/data/app.svelte';
+  import { sameJson } from '#lib/data/same';
   import { activeMembers } from '#lib/data/selectors';
   import EmptyState from '#lib/components/EmptyState.svelte';
   import Button from '#lib/components/Button.svelte';
@@ -15,7 +16,8 @@
   import {
     whenTeam,
     docGet,
-    docPut,
+    openDraft,
+    type Draft,
     loadPlay,
     playDraftKey,
     rememberPlay,
@@ -50,13 +52,15 @@
   const autosave = new Autosave({
     key: playDraftKey(id),
     snapshot: () => ({ data: current }),
-    version: () => app.snap?.rows.plays[id]?.version,
-    send: async (baseVersion) => {
+    send: async (baseVersion, draft) => {
       const data = current;
       if (!data) return;
-      await patchPlay(id, { data, title: data.title }, 'Play', baseVersion);
-      const base = server ?? (row as PlayFull | undefined);
-      if (base) rememberPlay({ ...base, ...(row ?? {}), data, frameCount: data.frames.length });
+      await patchPlay(id, { data, title: data.title }, 'Play', baseVersion, draft);
+      const from = server ?? (row as PlayFull | undefined);
+      if (!from) return;
+      // Labelled with the version it was drawn on, so it never passes for someone else's later one.
+      const version = await app.ownVersion('plays', id, baseVersion ?? from.version);
+      rememberPlay({ ...from, ...(row ?? {}), data, frameCount: data.frames.length, version });
     },
   });
 
@@ -69,19 +73,23 @@
     void (async () => {
       await whenTeam();
       const [draft, loaded] = await Promise.all([
-        docGet<{ data: Play; updatedAt: number }>(playDraftKey(id)),
+        docGet<Draft & { data: Play }>(playDraftKey(id)),
         loadPlay(id, app.snap?.rows.plays[id]?.version),
       ]);
       server = loaded.value;
       let data: Play | null = null;
-      if (draft?.data && (!server || draft.updatedAt > server.updatedAt)) {
+      if (draft?.data) {
         try {
           data = migratePlay(draft.data);
         } catch {
           data = null;
         }
       }
-      const fromDraft = !!data;
+      const mine = data;
+      const opened = await openDraft('plays', id, mine ? draft : undefined, server, () =>
+        sameJson(mine, server?.data),
+      );
+      if (!opened.draft) data = null;
       data ??= server?.data ?? null;
       if (!data) {
         status = 'missing';
@@ -90,10 +98,14 @@
       current = data;
       initial = data;
       status = 'ready';
-      if (fromDraft && server) autosave.touch();
+      autosave.open(opened.base);
+      if (opened.next === 'save') autosave.touch();
+      else if (opened.next === 'choose') choose(server!);
     })();
     const off = app.onConflict((entity, latest) => {
-      if (entity === 'plays' && latest.id === id) conflict = latest as PlayFull;
+      if (entity !== 'plays' || latest.id !== id) return;
+      choose(latest as PlayFull);
+      return true;
     });
     const leave = () => void autosave.flush();
     addEventListener('pagehide', leave);
@@ -114,13 +126,24 @@
   }
   function saveMeta(v: MetaValues) {
     editor?.apply((p) => ({ ...p, title: v.title, format: v.format }), 'Details');
-    void patchPlay(id, v, 'Details');
+    void patchPlay(id, v, 'Details', detailsBase);
   }
 
+  /** The version the details form was filled from. */
+  let detailsBase: number | undefined;
+  $effect(() => {
+    if (details) detailsBase = untrack(() => row?.version ?? server?.version);
+  });
+
   // Conflict choices
+  function choose(theirs: PlayFull) {
+    autosave.hold();
+    conflict = theirs;
+  }
   function keepMine() {
+    const c = conflict;
     conflict = null;
-    void autosave.flush(true);
+    if (c) void autosave.keepMine(c.version);
   }
   function takeTheirs() {
     const c = conflict;
@@ -132,7 +155,7 @@
       current = theirs;
       server = c;
       rememberPlay(c);
-      void docPut(playDraftKey(id), { data: theirs, updatedAt: Date.now() });
+      void autosave.takeTheirs(c.version);
     } catch {
       /* keep mine if theirs can't be read */
     }
@@ -147,11 +170,8 @@
       { ...meta, title: `${meta.title} (copy)`.slice(0, 80), data: structuredClone(mine) },
       nid,
     );
-    if (c) {
-      try {
-        editor?.replace(migratePlay(c.data));
-      } catch {}
-    }
+    // Mine lives on as the copy; this play goes back to theirs.
+    if (c) await autosave.takeTheirs(c.version);
     // A full load so the editor starts cleanly on the copy (the outbox already holds the POST).
     location.assign(`/plays/${nid}/edit`);
   }

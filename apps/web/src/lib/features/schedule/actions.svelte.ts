@@ -176,7 +176,7 @@ export async function updateEvent(
   id: string,
   patch: EventUpdate,
   label = 'Event changes',
-  opts: { versioned?: boolean } = {},
+  opts: { versioned?: boolean; baseVersion?: number } = {},
 ) {
   const value: Record<string, unknown> = { ...patch, updatedAt: Date.now() };
   if ('cancelled' in patch) {
@@ -204,6 +204,7 @@ export async function updateEvent(
     body: patch,
     label,
     versionOf: opts.versioned === false ? undefined : { entity: 'events', id },
+    ...(opts.baseVersion !== undefined ? { baseVersion: opts.baseVersion } : {}),
     optimistic: [{ op: 'patch', entity: 'events', key: id, value }, ...extra],
   });
   return mid;

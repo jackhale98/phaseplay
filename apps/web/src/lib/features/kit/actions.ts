@@ -26,8 +26,15 @@ function clearHandoff(itemId: string): Optimistic[] {
   return h ? [{ op: 'delete', entity: 'handoffs', key: h.id }] : [];
 }
 
-/** Create (no `item`) or edit an item's details. Returns the id. */
-export async function saveItem(input: InventoryItemInput, item?: InventoryItem): Promise<string> {
+/**
+ * Create (no `item`) or edit an item's details. `baseVersion` is the version the form was filled
+ * from. Returns the id.
+ */
+export async function saveItem(
+  input: InventoryItemInput,
+  item?: InventoryItem,
+  baseVersion = item?.version,
+): Promise<string> {
   const id = item?.id ?? uuidv7();
   const t = Date.now();
   const value: InventoryItem = {
@@ -55,6 +62,7 @@ export async function saveItem(input: InventoryItemInput, item?: InventoryItem):
     body: input,
     label: item ? `Changes to ${input.name}` : `New kit: ${input.name}`,
     versionOf: item ? { entity: 'items', id } : undefined,
+    ...(item && baseVersion !== undefined ? { baseVersion } : {}),
     optimistic: [{ op: 'put', entity: 'items', key: id, value }],
   });
   return id;

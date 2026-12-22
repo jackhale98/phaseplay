@@ -17,6 +17,7 @@ import {
 } from '@phaseplay/shared';
 import { api } from '#lib/api';
 import { app } from '#lib/data/app.svelte';
+import type { DraftRef } from '#lib/data/idb';
 import { teamPath } from '#lib/data/actions';
 import { toasts } from '#lib/stores/toast.svelte';
 import { docPut, playDraftKey, drillDraftKey, rememberDrill, rememberPlay } from './persist';
@@ -82,7 +83,8 @@ export async function createPlay(input: NewPlayInput, id = input.data.id): Promi
   });
   const { data: _d, ...meta } = full;
   rememberPlay(full);
-  await docPut(playDraftKey(id), { data, updatedAt: Date.now() });
+  const draft = { key: playDraftKey(id), at: Date.now() };
+  await docPut(draft.key, { data, base: full.version, updatedAt: draft.at });
   await app.mutate({
     method: 'POST',
     path: teamPath('/plays'),
@@ -97,6 +99,7 @@ export async function createPlay(input: NewPlayInput, id = input.data.id): Promi
       data,
     },
     label: 'New play',
+    draft,
     optimistic: [{ op: 'put', entity: 'plays', key: id, value: meta satisfies PlayMeta }],
   });
   return id;
@@ -124,6 +127,7 @@ export async function patchPlay(
   body: PlayUpdate,
   label = 'Play',
   baseVersion?: number,
+  draft?: DraftRef,
 ) {
   const optimistic: Record<string, unknown> = { updatedAt: Date.now() };
   for (const k of ['title', 'category', 'tags', 'format', 'visibility', 'description'] as const)
@@ -137,6 +141,7 @@ export async function patchPlay(
     label,
     versionOf: { entity: 'plays', id },
     ...(baseVersion !== undefined ? { baseVersion } : {}),
+    ...(draft ? { draft } : {}),
     optimistic: [{ op: 'patch', entity: 'plays', key: id, value: optimistic }],
   });
 }
@@ -213,17 +218,19 @@ export async function createDrill(
     hasDiagram: !!diagram,
   };
   rememberDrill({ ...meta, diagram } satisfies DrillFull);
-  if (diagram) await docPut(drillDraftKey(id), { diagram, updatedAt: Date.now() });
   if (direct) {
     await api(teamPath('/drills'), { method: 'POST', body });
     await app.putRow(app.teamId!, 'drills', id, { ...meta, media: [] });
     return id;
   }
+  const draft = { key: drillDraftKey(id), at: Date.now() };
+  if (diagram) await docPut(draft.key, { diagram, base: meta.version, updatedAt: draft.at });
   await app.mutate({
     method: 'POST',
     path: teamPath('/drills'),
     body,
     label: 'New drill',
+    ...(diagram ? { draft } : {}),
     optimistic: [{ op: 'put', entity: 'drills', key: id, value: meta }],
   });
   return id;
@@ -266,6 +273,7 @@ export async function patchDrill(
   body: DrillUpdate,
   label = 'Drill',
   baseVersion?: number,
+  draft?: DraftRef,
 ) {
   const optimistic: Record<string, unknown> = { ...body, updatedAt: Date.now() };
   delete optimistic.diagram;
@@ -279,6 +287,7 @@ export async function patchDrill(
     label,
     versionOf: { entity: 'drills', id },
     ...(baseVersion !== undefined ? { baseVersion } : {}),
+    ...(draft ? { draft } : {}),
     optimistic: [{ op: 'patch', entity: 'drills', key: id, value: optimistic }],
   });
 }

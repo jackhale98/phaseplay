@@ -210,6 +210,7 @@
   onMount(() =>
     app.onConflict((entity, latest) => {
       if (entity !== 'sheets' || (latest as TeamSheet).eventId !== event.id) return;
+      confirmOpen = false;
       if (timer) clearTimeout(timer);
       timer = null;
       local = null;
@@ -391,11 +392,23 @@
     );
   }
 
+  /** The version of the line-up on screen when Publish was tapped. */
+  let reviewed = 0;
+
   async function publishNow() {
     confirmOpen = false;
     if (!sheet && !local) local = draft;
     await save();
+    // Goes out only if it's still the line-up on this screen: not another coach's, and not an
+    // earlier one because these changes didn't save.
+    const id = crypto.randomUUID();
+    const ended = app.outcome(id);
     await app.mutate({
+      id,
+      versionOf: { entity: 'sheets', id: sheetId },
+      baseVersion: reviewed,
+      needsEarlier: true,
+      expect: { status: 'published' },
       method: 'POST',
       path: teamPath(`/sheets/${sheetId}/publish`),
       label: 'Publish team sheet',
@@ -409,10 +422,23 @@
       ],
     });
     buzz([10, 40, 10]);
+    if (!app.demo) {
+      if (!app.online) toasts.show("You're offline. The team goes out when you're back online.");
+      const how = await ended;
+      if (how !== 'sent') {
+        toasts.error(
+          how === 'conflict'
+            ? 'Not published: another coach changed the team. Check it, then publish again.'
+            : "Not published: the team didn't save. Try again.",
+        );
+        return;
+      }
+    }
     toasts.success("Team's out. It's on everyone's Home now.");
   }
 
   function publish() {
+    reviewed = editBase ?? sheet?.version ?? 0;
     if (lines.length) confirmOpen = true;
     else void publishNow();
   }

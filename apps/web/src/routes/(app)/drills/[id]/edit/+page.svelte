@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { type DrillFull, type Play } from '@phaseplay/shared';
   import { migratePlay } from '@phaseplay/diagram/migrate';
   import { newPlay } from '@phaseplay/diagram/presets';
   import { app } from '#lib/data/app.svelte';
+  import { sameJson } from '#lib/data/same';
   import { activeMembers } from '#lib/data/selectors';
   import EmptyState from '#lib/components/EmptyState.svelte';
   import Button from '#lib/components/Button.svelte';
@@ -16,7 +17,8 @@
   import {
     whenTeam,
     docGet,
-    docPut,
+    openDraft,
+    type Draft,
     drillDraftKey,
     loadDrill,
     rememberDrill,
@@ -61,14 +63,16 @@
   const autosave = new Autosave({
     key: drillDraftKey(id),
     snapshot: () => ({ diagram: current }),
-    version: () => app.snap?.rows.drills[id]?.version,
-    send: async (baseVersion) => {
+    send: async (baseVersion, draft) => {
       const diagram = current;
       if (!diagram) return;
-      await patchDrill(id, { diagram }, 'Drill', baseVersion);
-      const base = server;
-      if (base)
-        rememberDrill({ ...base, ...(s?.rows.drills[id] ?? {}), diagram, hasDiagram: true });
+      await patchDrill(id, { diagram }, 'Drill', baseVersion, draft);
+      const from = server;
+      if (!from) return;
+      // Labelled with the version it was drawn on, so it never passes for someone else's later one.
+      const version = await app.ownVersion('drills', id, baseVersion ?? from.version);
+      const row = s?.rows.drills[id] ?? {};
+      rememberDrill({ ...from, ...row, diagram, hasDiagram: true, version });
     },
   });
 
@@ -80,19 +84,23 @@
     void (async () => {
       await whenTeam();
       const [draft, loaded] = await Promise.all([
-        docGet<{ diagram: Play; updatedAt: number }>(drillDraftKey(id)),
+        docGet<Draft & { diagram: Play }>(drillDraftKey(id)),
         loadDrill(id, app.snap?.rows.drills[id]?.version),
       ]);
       server = loaded.value;
       let data: Play | null = null;
-      if (draft?.diagram && (!server || draft.updatedAt > server.updatedAt)) {
+      if (draft?.diagram) {
         try {
           data = migratePlay(draft.diagram);
         } catch {
           data = null;
         }
       }
-      const fromDraft = !!data;
+      const mine = data;
+      const opened = await openDraft('drills', id, mine ? draft : undefined, server, () =>
+        sameJson(mine, server?.diagram),
+      );
+      if (!opened.draft) data = null;
       data ??= server?.diagram ?? null;
       if (!data && server) {
         data = newPlay({ id, title: server.title, mode: 'drill', format: 'any' });
@@ -106,10 +114,14 @@
       diagramNow = data;
       initial = data;
       status = 'ready';
-      if (fromDraft && server) autosave.touch();
+      autosave.open(opened.base);
+      if (opened.next === 'save') autosave.touch();
+      else if (opened.next === 'choose') choose(server!);
     })();
     const off = app.onConflict((entity, latest) => {
-      if (entity === 'drills' && latest.id === id) conflict = latest as DrillFull;
+      if (entity !== 'drills' || latest.id !== id) return;
+      choose(latest as DrillFull);
+      return true;
     });
     const leave = () => void autosave.flush();
     addEventListener('pagehide', leave);
@@ -131,12 +143,23 @@
   }
   function saveDetails(v: DrillDetails) {
     editor?.apply((p) => setArea({ ...p, title: v.title }, v.area.w, v.area.h), 'Details');
-    void patchDrill(id, v, 'Drill details');
+    void patchDrill(id, v, 'Drill details', detailsBase);
   }
 
+  /** The version the details form was filled from. */
+  let detailsBase: number | undefined;
+  $effect(() => {
+    if (details) detailsBase = untrack(() => row?.version);
+  });
+
+  function choose(theirs: DrillFull) {
+    autosave.hold();
+    conflict = theirs;
+  }
   function keepMine() {
+    const c = conflict;
     conflict = null;
-    void autosave.flush(true);
+    if (c) void autosave.keepMine(c.version);
   }
   function takeTheirs() {
     const c = conflict;
@@ -148,11 +171,12 @@
       current = theirs;
       server = c;
       rememberDrill(c);
-      void docPut(drillDraftKey(id), { diagram: theirs, updatedAt: Date.now() });
+      void autosave.takeTheirs(c.version);
     } catch {}
   }
   async function saveCopy() {
-    const base = conflict ?? server;
+    const c = conflict;
+    const base = c ?? server;
     const mine = current;
     conflict = null;
     if (!base || !mine) return;
@@ -162,6 +186,8 @@
       diagram: structuredClone(mine),
       visibility: 'coaches',
     });
+    // Mine lives on as the copy; this drill goes back to theirs.
+    if (c) await autosave.takeTheirs(c.version);
     location.assign(`/drills/${nid}/edit`);
   }
 </script>
