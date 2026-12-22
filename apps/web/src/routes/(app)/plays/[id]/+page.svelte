@@ -294,7 +294,7 @@
     {/if}
     {#if EditSheet && meta}<EditSheet bind:open={editing} play={meta} />{/if}
   {:else if status === 'loading'}
-    <div class="skeleton" aria-busy="true" aria-label="Loading play"></div>
+    <div class="skeleton" role="status"><span class="sr-only">Loading play</span></div>
   {:else if status === 'offline'}
     <EmptyState
       title="You're offline"

@@ -203,7 +203,7 @@
     </EmptyState>
   </div>
 {:else}
-  <div class="loading" aria-busy="true" aria-label="Opening the editor"></div>
+  <div class="loading" role="status"><span class="sr-only">Opening the editor</span></div>
 {/if}
 
 <style>

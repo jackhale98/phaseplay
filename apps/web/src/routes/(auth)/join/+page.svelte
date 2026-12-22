@@ -84,7 +84,7 @@
   <p class="lede">{problem}</p>
   <Button href="/">Go to Phaseplay</Button>
 {:else if !preview}
-  <div class="skeleton" aria-busy="true" aria-label="Loading invite"></div>
+  <div class="skeleton" role="status"><span class="sr-only">Loading invite</span></div>
 {:else if codes && joinedTeam}
   <h1>You're in! Save your recovery codes</h1>
   <p class="lede">If you lose your phone, one of these gets you back into {preview.team.name}.</p>

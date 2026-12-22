@@ -314,7 +314,7 @@
     </Sheet>
     {#if PhotosSheet && meta}<PhotosSheet bind:open={photosOpen} drill={meta} />{/if}
   {:else if status === 'loading'}
-    <div class="skeleton" aria-busy="true" aria-label="Loading drill"></div>
+    <div class="skeleton" role="status"><span class="sr-only">Loading drill</span></div>
   {:else if status === 'offline'}
     <EmptyState title="You're offline" body="This drill isn't saved on this device yet." />
   {:else}
