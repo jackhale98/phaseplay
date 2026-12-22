@@ -136,7 +136,9 @@ export class MatchSession {
 
   /** Undo a removal: a fresh copy of the entry at its original wall time. */
   async restore(target: MatchEvent) {
-    await this.record(target.payload, target.gameMs, target.wallAt);
+    const copy = await this.record(target.payload, target.gameMs, target.wallAt);
+    // Keep a corrected time marked as one: it decides which half the entry is in.
+    if (target.timeCorrected) await this.edit(copy, { gameMs: target.gameMs });
   }
 
   async edit(target: MatchEvent, change: { gameMs?: number; patch?: Record<string, unknown> }) {

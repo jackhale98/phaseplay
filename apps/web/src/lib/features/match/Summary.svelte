@@ -195,7 +195,7 @@
         team: c.team,
       })),
       progression: s.progression.map((p) => ({
-        minute: (p.gameMs - offset) / 60e3,
+        minute: (p.chartMs - offset) / 60e3,
         us: p.us,
         them: p.them,
       })),

@@ -81,18 +81,7 @@ export function reduceDay(
   return splitGames(events).map((evs, i) => {
     const at =
       opts.settle && evs.length ? Math.min(now, Math.max(...evs.map((e) => e.wallAt))) : now;
-    const state = reduceMatch(evs, cfg, at);
-    // The reducer starts starters' first stint at game-clock 0; game 2 kicks off later on the
-    // shared clock, so shift that first stint to the game's own kick-off.
-    const offset = gameOffsetMs(i + 1, cfg.halfMs);
-    if (offset > 0) {
-      const minutesPlayed = { ...state.minutesPlayed };
-      for (const id of cfg.starters)
-        if (minutesPlayed[id] !== undefined)
-          minutesPlayed[id] = Math.max(0, minutesPlayed[id] - offset);
-      return { game: i + 1, events: evs, state: { ...state, minutesPlayed } };
-    }
-    return { game: i + 1, events: evs, state };
+    return { game: i + 1, events: evs, state: reduceMatch(evs, cfg, at) };
   });
 }
 

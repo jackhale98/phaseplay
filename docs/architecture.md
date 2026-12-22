@@ -158,6 +158,7 @@ type Block = {
 | Corrections | `edit { supersedesId, patch }`, `void { supersedesId }` |
 
 - `game_ms` is the game clock at the moment of the event. The client derives it from the clock events, never from interval ticks.
+- The second half's clock starts again from the half length, so `game_ms` can repeat: 41:00 is first-half added time or early second half. Never order events or measure a duration with it. `reduceMatch` does both on `playMs`, the time actually played (each half at its real length). An entry belongs to the half it was recorded in, unless its time is corrected to one outside that half. Correcting the time of a half-time or full-time whistle changes that half's length.
 - Derived state (score, players on field, sin-bin remaining, minutes played) comes from a pure reducer over the event log. The reducer is unit-tested and property-tested: the score always equals the sum of the scoring events.
 
 ## API

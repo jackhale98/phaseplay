@@ -6,7 +6,8 @@
 <script lang="ts">
   import { formatClock } from '@phaseplay/shared';
 
-  type Pt = { gameMs: number; us: number; them: number };
+  /** `chartMs` places a point on the axis; `gameMs` is the clock reading shown for it. */
+  type Pt = { gameMs: number; chartMs: number; us: number; them: number };
   type Props = {
     points: Pt[];
     endMs: number;
@@ -39,12 +40,12 @@
     let prev = 0;
     for (const p of points) {
       if (p[key] === prev) continue;
-      d += ` H${x(p.gameMs)} V${y(p[key])}`;
+      d += ` H${x(p.chartMs)} V${y(p[key])}`;
       prev = p[key];
     }
     return d + ` H${x(offset + span)}`;
   }
-  const final = $derived(points.at(-1) ?? { us: 0, them: 0, gameMs: 0 });
+  const final = $derived(points.at(-1) ?? { us: 0, them: 0 });
   const changes = $derived(
     points.map((p, i) => {
       const before = points[i - 1] ?? { us: 0, them: 0 };
@@ -94,13 +95,20 @@
       <path class="ln us" d={path('us')} />
       {#each changes as p, i (i)}
         {#if p.who === 'us'}
-          <circle class="pt us" cx={x(p.gameMs)} cy={y(p.us)} r="4" />
+          <circle class="pt us" cx={x(p.chartMs)} cy={y(p.us)} r="4" />
         {:else}
-          <rect class="pt them" x={x(p.gameMs) - 4} y={y(p.them) - 4} width="8" height="8" rx="1" />
+          <rect
+            class="pt them"
+            x={x(p.chartMs) - 4}
+            y={y(p.them) - 4}
+            width="8"
+            height="8"
+            rx="1"
+          />
         {/if}
         <rect
           class="hit"
-          x={x(p.gameMs) - 12}
+          x={x(p.chartMs) - 12}
           y={M.t}
           width="24"
           height={H - M.t - M.b}
@@ -116,11 +124,11 @@
         >{narrow ? '' : `${short(them)} `}{final.them}</text
       >
       {#if hp}
-        <line class="cross" x1={x(hp.gameMs)} x2={x(hp.gameMs)} y1={M.t} y2={H - M.b} />
+        <line class="cross" x1={x(hp.chartMs)} x2={x(hp.chartMs)} y1={M.t} y2={H - M.b} />
       {/if}
     </svg>
     {#if hp}
-      <div class="tip" style:left="{Math.min(x(hp.gameMs), w - 150)}px">
+      <div class="tip" style:left="{Math.min(x(hp.chartMs), w - 150)}px">
         <strong class="tnum">{formatClock(hp.gameMs - offset)}</strong>
         <span class="tnum">{us} {hp.us} · {them} {hp.them}</span>
       </div>

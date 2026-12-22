@@ -227,6 +227,47 @@ test('sin-bin timers pause during time off', async ({ page, team }) => {
   await expect(page.getByText(/Players on the field: 15 v 15/)).toBeVisible();
 });
 
+test('a first half that runs over keeps sin bins and halves straight', async ({ page, team }) => {
+  const { eventId } = await setup(team);
+  await page.clock.install();
+  await openRecorder(page, team, eventId);
+  await freeze(page);
+  await page.getByRole('button', { name: 'Kick off' }).click();
+  await page.clock.fastForward('39:00');
+  await action(page, 'Card').click();
+  await page
+    .getByRole('dialog', { name: 'Card' })
+    .getByRole('button', { name: 'Yellow card' })
+    .click();
+  await page.clock.fastForward('04:00');
+  await action(page, 'Penalty').click();
+  const pen = page.getByRole('dialog', { name: 'Penalty' });
+  await pen.getByRole('button', { name: 'Offside' }).click();
+  await pen.getByRole('button', { name: 'Save penalty' }).click();
+  await page.clock.fastForward('01:00');
+  await expect(timer(page)).toHaveText('44:00');
+  await page.getByRole('button', { name: 'Half time' }).click();
+
+  // Five minutes served before the break: five left, through half time and at the restart.
+  const bin = page.getByRole('list', { name: 'Sin bin' });
+  await expect(bin).toContainText('05:00');
+  await page.clock.fastForward('10:00');
+  await expect(bin).toContainText('05:00');
+  await page.getByRole('button', { name: 'Start 2nd half' }).click();
+  await expect(timer(page)).toHaveText('40:00');
+  await expect(bin).toContainText('05:00');
+  await page.clock.fastForward('02:00');
+  await expect(timer(page)).toHaveText('42:00');
+  await expect(bin).toContainText('03:00');
+
+  // The 43:00 penalty stays in the first half, though the clock has been past 40:00 twice.
+  await expect(page.getByText('All synced')).toBeVisible();
+  await openTeam(page, team.teamId, `/events/${eventId}/match/summary`);
+  const pens = page.getByRole('region', { name: 'Penalties' });
+  await expect(pens).toContainText('1st half: 0 for, 1 against');
+  await expect(pens).not.toContainText('2nd half');
+});
+
 test('undo last and edit an entry (recorder is accessible)', async ({ page, team, axe }) => {
   const { eventId } = await setup(team);
   // Sheets animate in; measure contrast on the settled UI.

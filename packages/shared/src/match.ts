@@ -2,6 +2,12 @@
  * Sideline match mode (PLAN.md M6). The match is an append-only log of events; every derived
  * value (clock, score, players on field, sin bins, minutes played) is a pure function of the log.
  * Corrections are new events (`edit`, `void`) that supersede earlier ones, so sync never conflicts.
+ *
+ * Two measures of time, never mixed:
+ * - `gameMs`, the clock people read. As in rugby, the second half starts again from the half length
+ *   whatever happened before it, so 41:00 can be first-half added time or early second half.
+ * - `playMs`, time actually played: the periods end to end at their real lengths. Order, sin bins,
+ *   20-minute reds and minutes played all use this one, so a half can overrun or end early.
  */
 import * as v from 'valibot';
 import { Id, Millis } from './common';
@@ -136,7 +142,12 @@ export const MatchAppend = v.object({
   events: v.pipe(v.array(MatchEventInput), v.minLength(1), v.maxLength(500)),
 });
 
-export type MatchEvent = MatchEventInput & { createdBy?: string; createdAt?: number };
+export type MatchEvent = MatchEventInput & {
+  createdBy?: string;
+  createdAt?: number;
+  /** Set by `effectiveLog`: someone corrected this entry's time. Never stored or sent. */
+  timeCorrected?: boolean;
+};
 
 export type MatchConfig = {
   format: Format;
@@ -174,7 +185,10 @@ export function matchConfig(
   };
 }
 
-/** Resolve edits and voids: returns the effective log, ordered by (wallAt, seq, id). */
+/**
+ * Resolve edits and voids: returns the effective log, ordered by (wallAt, seq, id), i.e. as
+ * recorded. `reduceMatch` puts it in match order, which needs the clock.
+ */
 export function effectiveLog(events: MatchEvent[]): MatchEvent[] {
   const sorted = [...events].sort(byOrder);
   const voided = new Set<string>();
@@ -197,11 +211,12 @@ export function effectiveLog(events: MatchEvent[]): MatchEvent[] {
         ...cur,
         payload: parsed.success ? parsed.output : cur.payload,
         gameMs: ed.payload.gameMs ?? cur.gameMs,
+        ...(ed.payload.gameMs === undefined ? {} : { timeCorrected: true }),
       };
     }
     out.push(cur);
   }
-  return out.sort(byGameOrder);
+  return out;
 }
 
 function byOrder(a: MatchEvent, b: MatchEvent) {
@@ -211,12 +226,6 @@ function isClock(e: MatchEvent) {
   const k = e.payload.kind;
   return k === 'period_start' || k === 'period_end' || k === 'time_off' || k === 'time_on';
 }
-function byGameOrder(a: MatchEvent, b: MatchEvent) {
-  // Clock events keep wall order (they define the clock); others sort by game time.
-  if (isClock(a) && isClock(b)) return byOrder(a, b);
-  return a.gameMs - b.gameMs || byOrder(a, b);
-}
-
 export type Stoppage = {
   reason: string;
   startWall: number;
@@ -231,12 +240,123 @@ export type ClockState = {
   running: boolean;
   inPeriod: boolean;
   timeOff: boolean;
+  /** The clock people read: each period starts again at (period - 1) × half length. */
   gameMs: number;
+  /** Time actually played in this log: the periods end to end at their real lengths. */
+  playMs: number;
   /** wall time since the first period_start, ignoring time off. */
   realElapsedMs: number;
   periodsEnded: number[];
   stoppages: Stoppage[];
 };
+
+/** One half as it was actually played. */
+type Period = {
+  period: number;
+  start: MatchEvent;
+  /** `playMs` when it kicked off: the real lengths of the periods before it. */
+  startPlayMs: number;
+  /** Real length on the game clock; null while it is still being played. */
+  lengthMs: number | null;
+};
+
+/** Walk the clock events (in recorded order) once; everything about time derives from this. */
+function walkClock(log: MatchEvent[], halfMs: number, until = Infinity) {
+  const periods: Period[] = [];
+  /** Clock event id → `playMs`. */
+  const playAt = new Map<string, number>();
+  let inPeriod = false;
+  let timeOff = false;
+  let runStart = 0;
+  let accumulated = 0;
+  let firstStart: number | null = null;
+  const ended: number[] = [];
+  const stoppages: Stoppage[] = [];
+  const endPeriod = (cur: Period, lengthMs: number) => {
+    cur.lengthMs = lengthMs;
+    // A shortened period takes the clock events inside it along, so none lands in the next one.
+    const end = cur.startPlayMs + lengthMs;
+    for (const [id, at] of playAt) if (at > end) playAt.set(id, end);
+  };
+  const elapsed = (at: number) => accumulated + (inPeriod && !timeOff ? at - runStart : 0);
+  for (const e of log.filter(isClock).sort(byOrder)) {
+    if (e.wallAt > until) break;
+    const p = e.payload;
+    let cur = periods.at(-1);
+    if (p.kind === 'period_start') {
+      // No whistle for the last period (missed or removed): take it as at most a normal half.
+      // When two devices start the same period this closes the few seconds between the two taps,
+      // which were played, and carries on: the shown clock restarts but no time is lost.
+      if (cur && cur.lengthMs === null) endPeriod(cur, Math.min(elapsed(e.wallAt), halfMs));
+      cur = {
+        period: p.period,
+        start: e,
+        startPlayMs: cur ? cur.startPlayMs + (cur.lengthMs ?? 0) : 0,
+        lengthMs: null,
+      };
+      periods.push(cur);
+      inPeriod = true;
+      timeOff = false;
+      runStart = e.wallAt;
+      accumulated = 0;
+      firstStart ??= e.wallAt;
+    } else if (p.kind === 'period_end' && inPeriod && cur) {
+      // A whistle tapped late (or early) is put right by correcting its time in the log.
+      accumulated = e.timeCorrected
+        ? Math.max(0, e.gameMs - base(p.period, halfMs))
+        : elapsed(e.wallAt);
+      endPeriod(cur, accumulated);
+      closeStoppage(stoppages, e.wallAt);
+      inPeriod = false;
+      timeOff = false;
+      ended.push(p.period);
+    } else if (p.kind === 'time_off' && inPeriod && !timeOff && cur) {
+      accumulated = elapsed(e.wallAt);
+      timeOff = true;
+      stoppages.push({
+        reason: p.reason,
+        startWall: e.wallAt,
+        endWall: null,
+        gameMs: base(cur.period, halfMs) + accumulated,
+        period: cur.period,
+      });
+    } else if (p.kind === 'time_on' && inPeriod && timeOff) {
+      timeOff = false;
+      runStart = e.wallAt;
+      closeStoppage(stoppages, e.wallAt);
+    }
+    playAt.set(e.id, (cur?.startPlayMs ?? 0) + elapsed(e.wallAt));
+  }
+  return { periods, playAt, inPeriod, timeOff, firstStart, ended, stoppages, elapsed };
+}
+
+/**
+ * Which period an entry belongs to, and when in the match it happened. Its clock reading alone
+ * can't say (41:00 happens twice when the first half overruns), so it belongs to the period it was
+ * recorded in. The exception is a time that can't be in that period: before it began, or corrected
+ * to after it ended (an unsynced device can run past the whistle, so only a correction moves on).
+ */
+function placeEntry(e: MatchEvent, periods: Period[], halfMs: number) {
+  if (!periods.length) return { period: 1, playMs: e.gameMs };
+  let i = Math.max(
+    0,
+    periods.findLastIndex((p) => byOrder(p.start, e) <= 0),
+  );
+  while (i > 0 && e.gameMs < base(periods[i]!.period, halfMs)) i -= 1;
+  if (e.timeCorrected)
+    for (let next = periods[i + 1]; next; next = periods[i + 1]) {
+      const cur = periods[i]!;
+      const past = e.gameMs - base(cur.period, halfMs) > (cur.lengthMs ?? Infinity);
+      if (!past || e.gameMs < base(next.period, halfMs)) break;
+      i += 1;
+    }
+  const p = periods[i]!;
+  const into = Math.max(0, e.gameMs - base(p.period, halfMs));
+  return {
+    period: p.period,
+    playMs: p.startPlayMs + Math.min(into, p.lengthMs ?? Infinity),
+  };
+}
 
 /**
  * Derive the game clock at wall time `now` from clock events. Never uses interval ticks, so it
@@ -247,58 +367,19 @@ export function clockAt(
   cfg: Pick<MatchConfig, 'halfMs'>,
   now: number,
 ): ClockState {
-  const clock = log.filter(isClock).sort(byOrder);
-  let period = 0;
-  let inPeriod = false;
-  let timeOff = false;
-  let runStart = 0;
-  let accumulated = 0;
-  let firstStart: number | null = null;
-  const ended: number[] = [];
-  const stoppages: Stoppage[] = [];
-  for (const e of clock) {
-    if (e.wallAt > now) break;
-    const p = e.payload;
-    if (p.kind === 'period_start') {
-      period = p.period;
-      inPeriod = true;
-      timeOff = false;
-      runStart = e.wallAt;
-      accumulated = 0;
-      firstStart ??= e.wallAt;
-    } else if (p.kind === 'period_end' && inPeriod) {
-      if (!timeOff) accumulated += e.wallAt - runStart;
-      closeStoppage(stoppages, e.wallAt);
-      inPeriod = false;
-      timeOff = false;
-      ended.push(p.period);
-    } else if (p.kind === 'time_off' && inPeriod && !timeOff) {
-      accumulated += e.wallAt - runStart;
-      timeOff = true;
-      stoppages.push({
-        reason: p.reason,
-        startWall: e.wallAt,
-        endWall: null,
-        gameMs: base(period, cfg.halfMs) + accumulated,
-        period,
-      });
-    } else if (p.kind === 'time_on' && inPeriod && timeOff) {
-      timeOff = false;
-      runStart = e.wallAt;
-      closeStoppage(stoppages, e.wallAt);
-    }
-  }
-  const running = inPeriod && !timeOff;
-  const live = accumulated + (running ? now - runStart : 0);
+  const w = walkClock(log, cfg.halfMs, now);
+  const cur = w.periods.at(-1);
+  const live = w.elapsed(now);
   return {
-    period,
-    running,
-    inPeriod,
-    timeOff,
-    gameMs: period === 0 ? 0 : base(period, cfg.halfMs) + live,
-    realElapsedMs: firstStart === null ? 0 : now - firstStart,
-    periodsEnded: ended,
-    stoppages,
+    period: cur?.period ?? 0,
+    running: w.inPeriod && !w.timeOff,
+    inPeriod: w.inPeriod,
+    timeOff: w.timeOff,
+    gameMs: cur ? base(cur.period, cfg.halfMs) + live : 0,
+    playMs: cur ? cur.startPlayMs + live : 0,
+    realElapsedMs: w.firstStart === null ? 0 : now - w.firstStart,
+    periodsEnded: w.ended,
+    stoppages: w.stoppages,
   };
 }
 
@@ -316,7 +397,7 @@ export type SinBin = {
   playerId: string | null;
   colour: 'yellow' | 'red';
   issuedGameMs: number;
-  /** remaining on the game clock; 0 means due back (awaiting the "return player" prompt). */
+  /** remaining playing time; 0 means due back (awaiting the "return player" prompt). */
   remainingMs: number;
   permanent: boolean;
 };
@@ -325,7 +406,14 @@ export type MatchState = {
   clock: ClockState;
   score: { us: number; them: number };
   /** score after each scoring event, for the progression chart. */
-  progression: { gameMs: number; us: number; them: number; eventId: string }[];
+  progression: {
+    gameMs: number;
+    /** Where to draw it: like `gameMs`, with first-half added time held at half time. */
+    chartMs: number;
+    us: number;
+    them: number;
+    eventId: string;
+  }[];
   onField: { us: number; them: number };
   sinBins: SinBin[];
   penalties: {
@@ -335,12 +423,13 @@ export type MatchState = {
   };
   penaltiesByOffence: Record<string, number>;
   tallies: Partial<Record<TallyKind, number>>;
-  /** member id → ms on field (game clock). */
+  /** member id → ms on field (time actually played). */
   minutesPlayed: Record<string, number>;
   /** member ids currently on the field (us). */
   playing: string[];
   bench: string[];
   replacementsUsed: number;
+  /** The effective log in match order. */
   log: MatchEvent[];
 };
 
@@ -360,9 +449,18 @@ export function pointsFor(type: ScoreType, points: ScoringValues): number {
 }
 
 export function reduceMatch(events: MatchEvent[], cfg: MatchConfig, now: number): MatchState {
-  const log = effectiveLog(events);
-  const clock = clockAt(log, cfg, now);
-  const gameNow = clock.gameMs;
+  const effective = effectiveLog(events);
+  const clock = clockAt(effective, cfg, now);
+  const playNow = clock.playMs;
+  // Placed from the whole log, not just up to `now`, so an entry's place never moves with the clock.
+  const { periods, playAt } = walkClock(effective, cfg.halfMs);
+  const entries = effective
+    .map((e) => {
+      const placed = placeEntry(e, periods, cfg.halfMs);
+      // Clock events sit where the clock itself puts them.
+      return { e, period: placed.period, at: playAt.get(e.id) ?? placed.playMs };
+    })
+    .sort((a, b) => a.at - b.at || byOrder(a.e, b.e));
   const starters = RULES[cfg.format].starters;
   const score = { us: 0, them: 0 };
   const progression: MatchState['progression'] = [];
@@ -376,11 +474,10 @@ export function reduceMatch(events: MatchEvent[], cfg: MatchConfig, now: number)
   const played: Record<string, number> = {};
   for (const id of cfg.starters) onSince.set(id, 0);
   const subs = new Map<string, { offId: string; onId: string; type: string }>();
-  /** Players sent off with a replaceable (20-minute) red card: id → card and game time. */
+  /** Players sent off with a replaceable (20-minute) red card: id → card and `playMs`. */
   const sentOff = new Map<string, { cardId: string; at: number }>();
   let replacementsUsed = 0;
 
-  const periodOf = (gameMs: number) => Math.min(MAX_PERIODS, Math.floor(gameMs / cfg.halfMs) + 1);
   const goOff = (id: string, at: number) => {
     const since = onSince.get(id);
     if (since !== undefined) played[id] = (played[id] ?? 0) + Math.max(0, at - since);
@@ -390,18 +487,20 @@ export function reduceMatch(events: MatchEvent[], cfg: MatchConfig, now: number)
     if (!onSince.has(id)) onSince.set(id, at);
   };
 
-  for (const e of log) {
+  for (const { e, period, at } of entries) {
     const p = e.payload;
     switch (p.kind) {
       case 'score': {
         score[p.team] += pointsFor(p.type, cfg.points);
-        if (SCORING[p.type]) progression.push({ gameMs: e.gameMs, ...score, eventId: e.id });
+        if (SCORING[p.type]) {
+          const chartMs = period % 2 ? Math.min(e.gameMs, period * cfg.halfMs) : e.gameMs;
+          progression.push({ gameMs: e.gameMs, chartMs, ...score, eventId: e.id });
+        }
         break;
       }
       case 'penalty': {
         penalties[p.side] += 1;
-        const per = periodOf(e.gameMs);
-        const bp = (penalties.byPeriod[per] ??= { for: 0, against: 0 });
+        const bp = (penalties.byPeriod[period] ??= { for: 0, against: 0 });
         bp[p.side] += 1;
         if (p.side === 'against') {
           const key = p.offence ?? 'other';
@@ -421,15 +520,14 @@ export function reduceMatch(events: MatchEvent[], cfg: MatchConfig, now: number)
           playerId: p.playerId ?? null,
           colour: p.colour,
           issuedGameMs: e.gameMs,
-          remainingMs: permanent ? Infinity : Math.max(0, e.gameMs + dur - gameNow),
+          remainingMs: permanent ? Infinity : Math.max(0, at + dur - playNow),
           permanent,
           returned: false,
         });
         if (p.team === 'us' && p.playerId && playing.has(p.playerId)) {
-          goOff(p.playerId, e.gameMs);
+          goOff(p.playerId, at);
           playing.delete(p.playerId);
-          if (p.colour === 'red' && !permanent)
-            sentOff.set(p.playerId, { cardId: e.id, at: e.gameMs });
+          if (p.colour === 'red' && !permanent) sentOff.set(p.playerId, { cardId: e.id, at });
         }
         break;
       }
@@ -439,7 +537,7 @@ export function reduceMatch(events: MatchEvent[], cfg: MatchConfig, now: number)
           c.returned = true;
           if (c.team === 'us' && c.playerId && c.colour === 'yellow') {
             playing.add(c.playerId);
-            goOn(c.playerId, e.gameMs);
+            goOn(c.playerId, at);
           }
         }
         break;
@@ -449,19 +547,19 @@ export function reduceMatch(events: MatchEvent[], cfg: MatchConfig, now: number)
         // 20-minute red card (law trial): once served, a replacement comes on for the sent-off player.
         const red = playing.has(p.offId) ? undefined : sentOff.get(p.offId);
         if (red) {
-          if (e.gameMs < red.at + RED_REPLACE_MS) break;
+          if (at < red.at + RED_REPLACE_MS) break;
           const c = cards.get(red.cardId);
           if (c) c.returned = true;
           sentOff.delete(p.offId);
         } else if (!playing.has(p.offId)) break;
         else {
           playing.delete(p.offId);
-          goOff(p.offId, e.gameMs);
+          goOff(p.offId, at);
         }
         bench.delete(p.onId);
         bench.add(p.offId);
         playing.add(p.onId);
-        goOn(p.onId, e.gameMs);
+        goOn(p.onId, at);
         subs.set(e.id, { offId: p.offId, onId: p.onId, type: p.type });
         if (p.type === 'tactical') replacementsUsed += 1;
         break;
@@ -470,11 +568,11 @@ export function reduceMatch(events: MatchEvent[], cfg: MatchConfig, now: number)
         const s = subs.get(p.subId);
         if (!s || s.type !== 'temporary' || !playing.has(s.onId)) break;
         playing.delete(s.onId);
-        goOff(s.onId, e.gameMs);
+        goOff(s.onId, at);
         bench.add(s.onId);
         bench.delete(s.offId);
         playing.add(s.offId);
-        goOn(s.offId, e.gameMs);
+        goOn(s.offId, at);
         subs.delete(p.subId);
         break;
       }
@@ -483,9 +581,8 @@ export function reduceMatch(events: MatchEvent[], cfg: MatchConfig, now: number)
     }
   }
 
-  // Close on-field intervals at the current game time, or at the end of the last period.
-  const endAt = gameNow;
-  for (const [id, since] of onSince) played[id] = (played[id] ?? 0) + Math.max(0, endAt - since);
+  // Close on-field intervals now, or at the end of the last period.
+  for (const [id, since] of onSince) played[id] = (played[id] ?? 0) + Math.max(0, playNow - since);
 
   const sinBins = [...cards.values()].filter(
     (c) => !c.returned && (c.permanent || c.colour === 'yellow' || c.remainingMs > 0),
@@ -504,7 +601,7 @@ export function reduceMatch(events: MatchEvent[], cfg: MatchConfig, now: number)
     playing: [...playing],
     bench: [...bench],
     replacementsUsed,
-    log,
+    log: entries.map((x) => x.e),
   };
 }
 

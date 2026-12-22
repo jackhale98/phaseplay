@@ -21,6 +21,10 @@ export type MatchReportInput = {
   score: { us: number; them: number };
   /** e.g. "Win", "Loss", "Draw" or "Bonus-point win". */
   result: string;
+  /**
+   * Scorers and cards in match order: minutes alone can't order them, as the second half starts
+   * again at the half length however long the first one ran.
+   */
   scorers: { minute: number; name: string; type: string; team: 'us' | 'them' }[];
   cards: { minute: number; name: string; colour: 'yellow' | 'red' | string; team: 'us' | 'them' }[];
   progression: { minute: number; us: number; them: number }[];
@@ -168,9 +172,8 @@ function drawScorers(
   align: 'left' | 'right',
 ): void {
   const rowH = 38 * k;
-  const rows = [...list].sort((a, b) => a.minute - b.minute);
   const max = Math.floor(r.h / rowH);
-  const shown = rows.length > max ? rows.slice(0, max - 1) : rows;
+  const shown = list.length > max ? list.slice(0, max - 1) : list;
   ctx.textBaseline = 'middle';
   shown.forEach((s, i) => {
     const y = r.y + i * rowH + rowH / 2;
@@ -197,12 +200,12 @@ function drawScorers(
     ctx.textAlign = 'center';
     ctx.fillText(type, px + typeW / 2, y + 1);
   });
-  if (shown.length < rows.length) {
+  if (shown.length < list.length) {
     ctx.font = font(600, 22 * k);
     ctx.fillStyle = c.muted;
     ctx.textAlign = align;
     ctx.fillText(
-      `+${rows.length - shown.length} more`,
+      `+${list.length - shown.length} more`,
       align === 'left' ? r.x : r.x + r.w,
       r.y + shown.length * rowH + rowH / 2,
     );
@@ -215,7 +218,7 @@ function drawCards(ctx: Ctx2D, r: Rect, input: MatchReportInput, c: Colours, k: 
   let y = r.y;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  for (const card of [...input.cards].sort((a, b) => a.minute - b.minute)) {
+  for (const card of input.cards) {
     ctx.font = font(600, 22 * k);
     const label = `${card.minute}' ${shortPlayerName(card.name)}${card.team === 'them' ? ` (${initials(input.opponent)})` : ''}`;
     const w = 26 * k + ctx.measureText(label).width + 30 * k;

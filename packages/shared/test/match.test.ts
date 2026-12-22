@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
 import {
+  dayMinutes,
+  effectiveLog,
+  reduceDay,
   type MatchEvent,
   type MatchPayload,
   clockAt,
@@ -174,4 +177,228 @@ describe('reduceMatch', () => {
       }),
     );
   });
+});
+
+/** Wall minute `w`, game-clock minute `g` (as match mode stores it). */
+const at = (w: number, g: number, payload: MatchPayload) =>
+  ev(T0 + Math.round(w * 60e3), payload, Math.round(g * 60e3));
+const MIN = 60e3;
+
+describe.each([
+  { format: '15s' as const, half: 40, over: 4 },
+  { format: '7s' as const, half: 7, over: 1.5 },
+])('a first half that does not end on time ($format)', ({ format, half, over }) => {
+  const [a, b, c] = [uuidv7(), uuidv7(), uuidv7()];
+  const conf = matchConfig(format, { sinBinMinutes: 5 }, { starters: [a], bench: [b, c] });
+  const end = half + over; // wall and game minute of the half-time whistle
+  const second = end + 10; // wall minute the second half starts
+  const halves = [
+    at(0, 0, { kind: 'period_start', period: 1 }),
+    at(end, end, { kind: 'period_end', period: 1 }),
+    at(second, half, { kind: 'period_start', period: 2 }),
+  ];
+  const state = (log: MatchEvent[], wall: number) => reduceMatch(log, conf, T0 + wall * MIN);
+
+  it('the clock still shows the second half from the half length', () => {
+    expect(state(halves, second + 3).clock.gameMs).toBe((half + 3) * MIN);
+  });
+
+  it('a sin bin carries its time left over half time', () => {
+    const card = at(end - 1, end - 1, { kind: 'card', team: 'them', colour: 'yellow' });
+    const log = [...halves, card];
+    const left = (wall: number) => state(log, wall).sinBins[0]!.remainingMs;
+    expect(left(end - 0.5)).toBe(4.5 * MIN);
+    expect(left(end + 5)).toBe(4 * MIN); // half time does not count
+    expect(left(second)).toBe(4 * MIN);
+    expect(left(second + 3)).toBe(1 * MIN);
+    expect(left(second + 4)).toBe(0);
+  });
+
+  it('a half blown up early does not eat sin-bin time', () => {
+    const early = [
+      at(0, 0, { kind: 'period_start', period: 1 }),
+      at(half - 2, half - 2, { kind: 'period_end', period: 1 }),
+      at(half + 8, half, { kind: 'period_start', period: 2 }),
+      at(half - 3, half - 3, { kind: 'card', team: 'them', colour: 'yellow' }),
+    ];
+    expect(state(early, half + 8).sinBins[0]!.remainingMs).toBe(4 * MIN);
+    expect(state(early, half + 9).minutesPlayed[a!]).toBe((half - 1) * MIN);
+  });
+
+  it('subs apply in the order they happened, and minutes add up', () => {
+    // b on in added time; b off for c early in the second half, at an earlier clock reading.
+    const log = [
+      ...halves,
+      at(end - 0.5, end - 0.5, { kind: 'sub', team: 'us', offId: a!, onId: b!, type: 'tactical' }),
+      at(second + 1, half + 1, { kind: 'sub', team: 'us', offId: b!, onId: c!, type: 'tactical' }),
+    ];
+    const s = state(log, second + 3);
+    expect(s.playing).toEqual([c]);
+    expect(s.replacementsUsed).toBe(2);
+    expect(s.minutesPlayed).toEqual({
+      [a!]: (end - 0.5) * MIN,
+      [b!]: 1.5 * MIN,
+      [c!]: 2 * MIN,
+    });
+  });
+
+  it('penalties count in the half they were given', () => {
+    const log = [
+      ...halves,
+      at(end - 0.5, end - 0.5, { kind: 'penalty', side: 'against' }),
+      at(second + 0.5, half + 0.5, { kind: 'penalty', side: 'for' }),
+    ];
+    expect(state(log, second + 1).penalties.byPeriod).toEqual({
+      1: { for: 0, against: 1 },
+      2: { for: 1, against: 0 },
+    });
+  });
+
+  it('the log and the score progression read in match order', () => {
+    const late = at(end - 0.5, end - 0.5, { kind: 'score', team: 'us', type: 'try' });
+    const next = at(second + 0.5, half + 0.5, { kind: 'score', team: 'them', type: 'try' });
+    const s = state([next, late, ...halves], second + 1);
+    expect(s.log.map((e) => e.id)).toEqual(
+      [halves[0]!, late, halves[1]!, halves[2]!, next].map((e) => e.id),
+    );
+    expect(s.progression.map((p) => [p.us, p.them, p.chartMs / MIN])).toEqual([
+      [5, 0, half], // added time is drawn at half time
+      [5, 5, half + 0.5],
+    ]);
+  });
+
+  it('an entry moved to before the half length goes back to the first half', () => {
+    const pen = at(second + 1, half + 1, { kind: 'penalty', side: 'for' });
+    const edit = (g: number) =>
+      at(second + 2, g, { kind: 'edit', supersedesId: pen.id, gameMs: g * MIN });
+    const per = (g: number) => state([...halves, pen, edit(g)], second + 3).penalties.byPeriod;
+    expect(per(half - 1)).toEqual({ 1: { for: 1, against: 0 } });
+    expect(per(half + 0.25)).toEqual({ 2: { for: 1, against: 0 } });
+  });
+
+  it('a missed half-time whistle counts as a half of normal length', () => {
+    const log = [halves[0]!, halves[2]!];
+    expect(state(log, second + 2).minutesPlayed[a!]).toBe((half + 2) * MIN);
+  });
+
+  it('two devices starting the same half count it once', () => {
+    const again = at(second + 0.1, half, { kind: 'period_start', period: 2 });
+    const between = at(second + 0.05, half + 0.05, { kind: 'penalty', side: 'for' });
+    const s = state([...halves, again, between], second + 2);
+    expect(s.minutesPlayed[a!]).toBe((end + 2) * MIN);
+    expect(s.penalties.byPeriod).toEqual({ 2: { for: 1, against: 0 } });
+    // Subs either side of the second tap still apply in the order they were made.
+    const subs = [
+      at(second + 0.08, half + 0.08, {
+        kind: 'sub',
+        team: 'us',
+        offId: a!,
+        onId: b!,
+        type: 'tactical',
+      }),
+      at(second + 0.15, half + 0.05, {
+        kind: 'sub',
+        team: 'us',
+        offId: b!,
+        onId: c!,
+        type: 'tactical',
+      }),
+    ];
+    expect(state([...halves, again, ...subs], second + 2).playing).toEqual([c]);
+  });
+
+  it('a half-time whistle tapped late is put right by correcting its time', () => {
+    const card = at(half - 1, half - 1, { kind: 'card', team: 'them', colour: 'yellow' });
+    const off = at(half + 0.5, half + 0.5, { kind: 'time_off', reason: 'referee' });
+    const on = at(half + 0.6, half + 0.5, { kind: 'time_on' });
+    const fix = at(second + 1, half, {
+      kind: 'edit',
+      supersedesId: halves[1]!.id,
+      gameMs: half * MIN,
+    });
+    const s = state([...halves, card, off, on, fix], second + 2);
+    expect(s.sinBins[0]!.remainingMs).toBe(2 * MIN);
+    expect(s.minutesPlayed[a!]).toBe((half + 2) * MIN);
+    expect(s.clock.gameMs).toBe((half + 2) * MIN);
+    // Everything recorded before the restart stays above it in the log.
+    expect(s.log.at(-1)!.id).toBe(halves[2]!.id);
+    expect(state([...halves, fix], second - 1).clock.gameMs).toBe(half * MIN);
+  });
+
+  it('an entry logged before the second half was started can be moved into it', () => {
+    const pen = at(second - 1, end, { kind: 'penalty', side: 'for' });
+    const edit = at(second + 9, 0, {
+      kind: 'edit',
+      supersedesId: pen.id,
+      gameMs: (end + 1) * MIN,
+    });
+    expect(state([...halves, pen], second + 9).penalties.byPeriod[1]!.for).toBe(1);
+    expect(state([...halves, pen, edit], second + 9).penalties.byPeriod).toEqual({
+      2: { for: 1, against: 0 },
+    });
+    // Without a correction it stays where it was recorded: another device can run on unsynced.
+    const ranOn = at(second - 1, end + 1, { kind: 'penalty', side: 'for' });
+    expect(state([...halves, ranOn], second + 9).penalties.byPeriod[1]!.for).toBe(1);
+  });
+
+  it('the next game of a day is not affected by an overrun before it', () => {
+    const g2 = second + half + 60;
+    const card = at(g2 + half, 3 * half, { kind: 'card', team: 'them', colour: 'yellow' });
+    const log = [
+      ...halves,
+      at(second + half, 2 * half, { kind: 'period_end', period: 2 }),
+      at(g2, 2 * half, { kind: 'period_start', period: 3 }),
+      card,
+      at(g2 + end, 2 * half + end, { kind: 'period_end', period: 3 }),
+      at(g2 + second, 3 * half, { kind: 'period_start', period: 4 }),
+    ];
+    const day = reduceDay(log, conf, T0 + (g2 + second + 1) * MIN);
+    expect(dayMinutes(day).get(a!)!.perGame).toEqual([(end + half) * MIN, (end + 1) * MIN]);
+    expect(day[1]!.state.sinBins[0]!.remainingMs).toBe((5 - over - 1) * MIN);
+  });
+});
+
+it('property: however long the halves run, minutes and order follow the match', () => {
+  const [a, b] = [uuidv7(), uuidv7()];
+  const c15 = matchConfig('15s', null, { starters: [a], bench: [b] });
+  const mins = (min: number, max: number) => fc.integer({ min: min * MIN, max: max * MIN });
+  fc.assert(
+    fc.property(
+      mins(1, 55),
+      mins(1, 20),
+      mins(1, 55),
+      fc.array(fc.nat({ max: 110 * MIN }), { maxLength: 12 }),
+      (h1, ht, h2, plays) => {
+        const p2 = h1 + ht;
+        const total = h1 + h2;
+        const log = [
+          ev(T0, { kind: 'period_start', period: 1 }),
+          ev(T0 + h1, { kind: 'period_end', period: 1 }, h1),
+          ev(T0 + p2, { kind: 'period_start', period: 2 }, 40 * MIN),
+          ev(T0 + p2 + h2, { kind: 'period_end', period: 2 }, 40 * MIN + h2),
+        ];
+        // Swap the two players at each moment of play, recorded the way match mode does.
+        const times = [...new Set(plays.map((t) => t % total))].sort((x, y) => x - y);
+        times.forEach((t, i) => {
+          const wall = T0 + (t < h1 ? t : t + ht);
+          const [offId, onId] = i % 2 ? [b!, a!] : [a!, b!];
+          log.push(
+            ev(
+              wall,
+              { kind: 'sub', team: 'us', offId, onId, type: 'tactical' },
+              clockAt(log.slice(0, 4), c15, wall).gameMs,
+            ),
+          );
+        });
+        const s = reduceMatch([...log].reverse(), c15, T0 + p2 + h2 + 5 * MIN);
+        expect(s.replacementsUsed).toBe(times.length);
+        expect(Object.values(s.minutesPlayed).reduce((x, y) => x + y, 0)).toBe(total);
+        expect(s.log.map((e) => e.wallAt)).toEqual(
+          effectiveLog(log)
+            .map((e) => e.wallAt)
+            .sort((x, y) => x - y),
+        );
+      },
+    ),
+  );
 });
