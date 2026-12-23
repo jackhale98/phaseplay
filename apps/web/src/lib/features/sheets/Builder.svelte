@@ -52,6 +52,7 @@
     assign,
     clear,
     copyFrom,
+    draftFor,
     draftFrom,
     droppedBy,
     emptyDraft,
@@ -59,6 +60,7 @@
     exportInput,
     exportMeta,
     fileSlug,
+    leftOut,
     nextEmpty,
     previousSheet,
     setReplacements,
@@ -86,8 +88,13 @@
   const sheetId = $derived(sheet?.id ?? newId);
   let local = $state.raw<Draft | null>(null);
   const base = $derived(
-    sheet ? draftFrom(sheet) : emptyDraft(format, event.settings?.replacements ?? null),
+    sheet
+      ? draftFor(sheet, format, event.settings?.replacements)
+      : emptyDraft(format, event.settings?.replacements ?? null),
   );
+  /** Picked before the game changed format: what's on screen is carried over, not yet saved. */
+  const pickedFor = $derived(sheet && sheet.format !== format ? sheet.format : null);
+  const noRoom = $derived(pickedFor ? leftOut(sheet!.slots, base) : 0);
   const draft = $derived(local ?? base);
 
   const infos = $derived.by(() => {
@@ -136,12 +143,13 @@
   const status = $derived.by(() => {
     if (saving) return { text: 'Saving…', tone: 'default' as const };
     if (!sheet) return { text: 'Not started', tone: 'default' as const };
+    if (pickedFor) return { text: `Picked for ${pickedFor}`, tone: 'warn' as const };
     if (sheet.status === 'published')
       return { text: `Published ${ago(sheet.publishedAt ?? Date.now())}`, tone: 'ok' as const };
     if (sheet.publishedAt) return { text: 'Unpublished changes', tone: 'warn' as const };
     return { text: 'Draft · coaches only', tone: 'info' as const };
   });
-  const upToDate = $derived(!saving && sheet?.status === 'published');
+  const upToDate = $derived(!saving && !pickedFor && sheet?.status === 'published');
 
   // ---- Editing and autosave ----
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -150,7 +158,8 @@
   let editBase: number | null = null;
 
   function edit(next: Draft, undo?: string) {
-    const before = draft;
+    // The first change to a carried-over team saves it in the new format: undo goes all the way back.
+    const before = local === null && pickedFor ? draftFrom(sheet!) : draft;
     if (local === null) editBase = sheet?.version ?? 0;
     local = next;
     if (timer) clearTimeout(timer);
@@ -364,7 +373,7 @@
   // ---- Copy, versions, publish ----
   async function copyPrevious() {
     if (!prev) return;
-    let src: Pick<TeamSheet, 'replacements' | 'slots' | 'captainId' | 'viceId'> = prev;
+    let src: Parameters<typeof draftFor>[0] = prev;
     try {
       const r = await api<{ versions: SheetVersion[] }>(teamPath(`/sheets/${prev.id}/versions`));
       if (r.versions[0]) src = r.versions[0];
@@ -376,7 +385,12 @@
         .filter((m) => m.status !== 'removed')
         .map((m) => m.id),
     );
-    const { draft: next, dropped } = copyFrom(src, draft.format, active);
+    const { draft: next, dropped } = copyFrom(
+      // What was sent out may have been picked for the other format.
+      draftFor(src, draft.format, draft.replacements),
+      draft.format,
+      active,
+    );
     const pe = s.rows.events[prev.eventId];
     edit(
       next,
@@ -386,18 +400,30 @@
 
   function restore(v: SheetVersion) {
     versionsOpen = false;
+    const next = draftFor(
+      { ...v, format: v.format ?? draft.format },
+      draft.format,
+      draft.replacements,
+    );
+    const lost = leftOut(v.slots, next);
     edit(
-      draftFrom({ ...v, format: v.format ?? draft.format }),
-      `Restored the version from ${dateTime(v.publishedAt ?? v.createdAt, tz)}`,
+      next,
+      `Restored the version from ${dateTime(v.publishedAt ?? v.createdAt, tz)}${lost > 0 ? `. ${lost} didn't fit in ${draft.format}` : ''}`,
     );
   }
 
   /** The version of the line-up on screen when Publish was tapped. */
   let reviewed = 0;
+  let reviewedFormat: Format | null = null;
 
   async function publishNow() {
     confirmOpen = false;
-    if (!sheet && !local) local = draft;
+    // Another coach changed the game's format meanwhile: this isn't the team that was looked at.
+    if (reviewedFormat !== format || draft.format !== format) {
+      toasts.error(`Not published: the game is now ${format}. Check the team, then publish again.`);
+      return;
+    }
+    if ((!sheet || pickedFor) && !local) local = draft;
     await save();
     // Goes out only if it's still the line-up on this screen: not another coach's, and not an
     // earlier one because these changes didn't save.
@@ -439,6 +465,7 @@
 
   function publish() {
     reviewed = editBase ?? sheet?.version ?? 0;
+    reviewedFormat = draft.format;
     if (lines.length) confirmOpen = true;
     else void publishNow();
   }
@@ -490,6 +517,14 @@
         </IconButton>
       </div>
     </div>
+
+    {#if pickedFor}
+      <p class="carried" role="status">
+        This team was picked for {pickedFor}. It's been carried over to {format}{noRoom > 0
+          ? `, but ${noRoom} ${noRoom === 1 ? "player doesn't" : "players don't"} fit`
+          : ''}. Check it, then publish.
+      </p>
+    {/if}
 
     <WarningsTray {lines} note={coverNote} bind:open={trayOpen} onslot={openPicker} />
 
@@ -577,6 +612,12 @@
 />
 
 <style>
+  .carried {
+    padding: var(--s-3) var(--s-4);
+    border-radius: var(--r-md);
+    background: var(--info-soft);
+    font-size: var(--t-14);
+  }
   .builder {
     display: grid;
     gap: var(--s-6);

@@ -21,6 +21,7 @@
     canPropose,
     canTimeTbd,
     eventTimeLabel,
+    gameFormat,
     isTimeTbd,
     tbdStartsAt,
     defaultAnswerBy,
@@ -44,7 +45,7 @@
   import { fromLocalInput, toLocalInput, tzName, day, plural } from '#lib/format';
   import { toasts } from '#lib/stores/toast.svelte';
   import { IconChevronLeft, IconChevronRight, IconPlus, IconX } from '#lib/icons';
-  import { events as schedule, optionsOf } from '#lib/data/selectors';
+  import { events as schedule, optionsOf, sheetFor } from '#lib/data/selectors';
   import { CATEGORY_ICON, CATEGORY_BLURB, TYPE_ICON } from './category';
   import {
     createEvent,
@@ -214,7 +215,7 @@
   }
 
   function fromEvent(e: TeamEvent): FormValues {
-    const fmt: Format = e.format ?? teamFormat;
+    const fmt = gameFormat(e, sheetFor(app.snap, e.id), teamFormat);
     return {
       type: e.type,
       title: e.type === 'match' && e.opponent && e.title === `v ${e.opponent}` ? '' : e.title,

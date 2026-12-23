@@ -109,6 +109,10 @@ const SEVENS_EQUIV: Record<number, number[]> = {
   7: [11, 14, 15],
 };
 
+/** The 15s slots whose players suit a slot of this format, best first. */
+export const slotEquivalents = (format: Format, slot: number): number[] =>
+  format === '15s' ? [slot] : (SEVENS_EQUIV[slot] ?? []);
+
 export function positionsFor(format: Format): Position[] {
   return RULES[format].positions;
 }
@@ -139,7 +143,7 @@ export function isFrontRowCapable(positions: number[]): boolean {
 export function slotFit(format: Format, slot: number, positions: number[]): number {
   const rules = RULES[format];
   if (slot > rules.starters) return positions.length ? 1 : 0;
-  const wanted = format === '15s' ? [slot] : (SEVENS_EQUIV[slot] ?? []);
+  const wanted = slotEquivalents(format, slot);
   if (positions[0] !== undefined && wanted.includes(positions[0])) return 3;
   if (positions.some((p) => wanted.includes(p))) return 2;
   const slotGroup = format === '15s' ? groupOf('15s', slot) : slot <= 3 ? 'forwards' : 'backs';

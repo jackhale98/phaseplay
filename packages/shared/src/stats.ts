@@ -276,7 +276,7 @@ export function matchLine(input: {
   defaultFormat: Format;
 }): MatchLine {
   const { event, log } = input;
-  const lineup = matchLineup(input.sheet, event.format ?? input.defaultFormat);
+  const lineup = matchLineup(input.sheet, event, input.defaultFormat);
   const format = lineup.format;
   const cfg = matchConfig(format, event.settings ?? null, lineup);
   const eff = effectiveLog(log);

@@ -4,6 +4,7 @@ import {
   currentSeason,
   heldEvents,
   matchLine,
+  convertSlots,
   matchLineup,
   pct,
   penaltyTrend,
@@ -262,10 +263,10 @@ describe('matchLine', () => {
     const player = matchLine({ event: game, sheet, log: fullMatch(), defaultFormat: '15s' });
     expect(staff.minutes).toEqual(player.minutes);
     expect(staff.minutes[ids[1]!]).toBe(80 * MIN);
-    expect(matchLineup(staffCopy, '7s').starters).toEqual(ids.slice(0, 15));
+    expect(matchLineup(staffCopy, { format: null }, '7s').starters).toEqual(ids.slice(0, 15));
     // Never published: the sheet as it stands, like match mode's recorder.
     const draft = { ...staffCopy, published: null, publishedAt: null };
-    expect(matchLineup(draft, '15s').starters).toContain(ids[16]);
+    expect(matchLineup(draft, game, '15s').starters).toContain(ids[16]);
     expect(
       matchLine({ event: game, sheet: draft, log: fullMatch(), defaultFormat: '15s' }).hasSheet,
     ).toBe(true);
@@ -273,7 +274,48 @@ describe('matchLine', () => {
     const none = matchLine({ event: game, sheet: null, log: fullMatch(), defaultFormat: '15s' });
     expect(none.minutes).toEqual({});
     expect(none.games).toHaveLength(1);
-    expect(matchLineup(null, '7s')).toMatchObject({ format: '7s', hasSheet: false });
+    expect(matchLineup(null, { format: null }, '7s')).toMatchObject({
+      format: '7s',
+      hasSheet: false,
+    });
+  });
+
+  it('a game changed to 7s after the team was picked is played and counted as 7s', () => {
+    const l = matchLineup(sheet, { format: '7s' }, '15s');
+    // Slots 1, 2, 3, 9, 10, 12 and 11 start; ids[n - 1] wears n.
+    expect(l.starters).toEqual([1, 2, 3, 9, 10, 12, 11].map((n) => ids[n - 1]));
+    expect(l).toMatchObject({ format: '7s', hasSheet: true, pickedFor: '15s' });
+    // Nobody is lost: the rest can still be brought on and named.
+    expect([...l.starters, ...l.bench].sort()).toEqual([...ids].sort());
+    const line = matchLine({
+      event: { ...game, format: '7s' },
+      sheet,
+      log: [ev(0, { kind: 'period_start', period: 1 }), ev(7, { kind: 'period_end', period: 1 })],
+      defaultFormat: '15s',
+    });
+    expect(line.format).toBe('7s');
+    expect(Object.keys(line.minutes)).toHaveLength(7);
+    expect(matchLineup(sheet, { format: '15s' }, '7s').pickedFor).toBeUndefined();
+  });
+
+  it('a sheet carried over keeps its positions, both ways', () => {
+    const seven = { '1': 'p', '2': 'h', '4': 's', '5': 'f', '6': 'c', '7': 'w', '8': 'b1' };
+    const fifteen = convertSlots(seven, '7s', '15s');
+    expect(fifteen).toEqual({
+      '1': 'p',
+      '2': 'h',
+      '9': 's',
+      '10': 'f',
+      '12': 'c',
+      '11': 'w',
+      '16': 'b1',
+    });
+    expect(convertSlots(fifteen, '15s', '7s')).toEqual(seven);
+    // A gap at the first choice is filled by the next one.
+    expect(convertSlots({ '13': 'c', '15': 'fb', '8': null }, '15s', '7s')).toEqual({
+      '6': 'c',
+      '7': 'fb',
+    });
   });
 
   it('an empty log is not recorded', () => {

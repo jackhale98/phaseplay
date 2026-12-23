@@ -1,9 +1,9 @@
 <script lang="ts">
   import Loader from '#lib/components/Loader.svelte';
   import { page } from '$app/state';
-  import { isGame } from '@phaseplay/shared';
+  import { gameFormat, isGame } from '@phaseplay/shared';
   import { app } from '#lib/data/app.svelte';
-  import { eventFormat, sheetFor } from '#lib/data/selectors';
+  import { sheetFor } from '#lib/data/selectors';
   import EmptyState from '#lib/components/EmptyState.svelte';
   import Button from '#lib/components/Button.svelte';
   import { IconShirt } from '#lib/icons';
@@ -15,7 +15,7 @@
   const id = $derived(page.params.id ?? '');
   const event = $derived(s?.rows.events[id]);
   const sheet = $derived(sheetFor(s, id));
-  const format = $derived(sheet?.format ?? (event && s ? eventFormat(s, event) : '15s'));
+  const format = $derived(event && s ? gameFormat(event, sheet, s.team.defaultFormat) : '15s');
   const coach = $derived(app.can('sheets.manage'));
 </script>
 

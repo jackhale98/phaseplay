@@ -55,7 +55,9 @@
             <strong>{dateTime(v.publishedAt ?? v.createdAt, tz)}</strong>
             {#if i === 0}<Badge tone="ok">Latest</Badge>{/if}
             <small class="muted"
-              >{n} named{v.captainId ? ` · Captain ${nameOf(v.captainId)}` : ''}</small
+              >{n} named{v.format ? ` · ${v.format}` : ''}{v.captainId
+                ? ` · Captain ${nameOf(v.captainId)}`
+                : ''}</small
             >
           </div>
           <Button

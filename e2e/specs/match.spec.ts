@@ -332,6 +332,28 @@ test('putting back a removed card leaves its sin bin served', async ({ page, tea
   await expect(page.getByRole('list', { name: 'Sin bin' })).toHaveCount(0);
 });
 
+test('someone who can record but not edit events is not offered match settings', async ({
+  page,
+  team,
+}) => {
+  const { eventId } = await setup(team);
+  await openRecorder(page, team, eventId);
+  await expect(page.getByRole('button', { name: 'Match settings' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Change', exact: true })).toBeVisible();
+
+  await team.post(
+    `/teams/${team.teamId}/role-permissions`,
+    { coach: [], manager: [], player: ['match.record'] },
+    'PUT',
+  );
+  const player = await team.join('player', 'Jess Player');
+  await openTeam(player.page, team.teamId, `/events/${eventId}/match`);
+  await expect(player.page.getByRole('button', { name: 'Kick off' })).toBeEnabled();
+  await expect(player.page.getByText('2 × 40 min halves')).toBeVisible();
+  await expect(player.page.getByRole('button', { name: 'Match settings' })).toHaveCount(0);
+  await expect(player.page.getByRole('button', { name: 'Change', exact: true })).toHaveCount(0);
+});
+
 test.describe('starting a match before its log is in', () => {
   // These hold answers back; a service worker would answer around them.
   test.use({ serviceWorkers: 'block' });

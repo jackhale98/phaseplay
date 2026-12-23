@@ -55,6 +55,11 @@
   </EmptyState>
 {:else}
   <div class="viewer">
+    {#if published.format !== format}
+      <p class="carried">
+        This team was picked for {published.format}. The game is now {format}, so expect a new one.
+      </p>
+    {/if}
     {#if mine !== null}
       <section class="you card" aria-label="Your spot">
         <span class="num tnum" aria-hidden="true">{mine}</span>
@@ -110,6 +115,12 @@
 {/if}
 
 <style>
+  .carried {
+    padding: var(--s-3) var(--s-4);
+    border-radius: var(--r-md);
+    background: var(--info-soft);
+    font-size: var(--t-14);
+  }
   .viewer {
     display: flex;
     flex-direction: column;

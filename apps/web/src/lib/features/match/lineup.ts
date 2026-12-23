@@ -13,14 +13,14 @@ import {
   type TallyKind,
   type TeamEvent,
 } from '@phaseplay/shared';
-import { eventFormat, memberName, sheetFor } from '#lib/data/selectors';
+import { memberName, sheetFor } from '#lib/data/selectors';
 import type { TeamSnapshot } from '#lib/data/types';
 
 export type Lineup = SheetLineup;
 
 /** The event's line-up (published sheet first, see `matchLineup`): starters, then the bench. */
 export function lineupFor(s: TeamSnapshot | null, e: TeamEvent): Lineup {
-  return matchLineup(sheetFor(s, e.id), eventFormat(s, e));
+  return matchLineup(sheetFor(s, e.id), e, s?.team.defaultFormat ?? '15s');
 }
 
 export function configFor(s: TeamSnapshot | null, e: TeamEvent, lineup: Lineup): MatchConfig {

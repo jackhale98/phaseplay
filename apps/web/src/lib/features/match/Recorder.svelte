@@ -16,7 +16,7 @@
     type MatchEvent,
   } from '@phaseplay/shared';
   import { app } from '#lib/data/app.svelte';
-  import { memberName } from '#lib/data/selectors';
+  import { memberName, sheetFor } from '#lib/data/selectors';
   import { buzz } from '#lib/haptics';
   import { toasts } from '#lib/stores/toast.svelte';
   import Button from '#lib/components/Button.svelte';
@@ -74,6 +74,8 @@
   const us = $derived(snap?.team.shortName ?? 'Us');
   const opponent = $derived(event?.opponent || 'Opposition');
   const staff = $derived(app.can('match.record'));
+  /** Match settings live on the event, so changing them takes more than recording does. */
+  const canSet = $derived(app.can('events.manage'));
 
   const shown = $derived(clock.gameMs - offset);
   const periodEndAt = $derived(clock.period * cfg.halfMs);
@@ -372,7 +374,7 @@
           ><IconChart /></a
         >
       {/if}
-      {#if phase === 'pre'}
+      {#if phase === 'pre' && canSet}
         <button
           class="iconlink"
           type="button"
@@ -495,7 +497,7 @@
                   >{Math.round(cfg.sinBinMs / 60e3)} min sin bin · {cfg.replacements} replacements · {cfg.format}</small
                 >
               </span>
-              {#if staff}<Button size="sm" onclick={() => openSheet('setup')}>Change</Button>{/if}
+              {#if canSet}<Button size="sm" onclick={() => openSheet('setup')}>Change</Button>{/if}
             </div>
             {#if lineup?.hasSheet}
               <p class="muted">
@@ -579,6 +581,22 @@
             </button>
           </div>
         {/if}
+
+        {#if lineup?.pickedFor}
+          <!-- At any point: a game can be kicked off, or have its format changed, before anyone looks. -->
+          <p class="card warn-line">
+            <IconWarn />
+            {#if sheetFor(snap, eventId)?.format === cfg.format}
+              Your {cfg.format} team isn't published yet, so this is the {lineup.pickedFor} one carried
+              over.
+            {:else}
+              This team was picked for {lineup.pickedFor}, so check who starts.
+            {/if}
+            {#if app.can('sheets.manage')}<a href="/events/{event.id}/sheet"
+                >Open the team sheet <IconChevronRight /></a
+              >{/if}
+          </p>
+        {/if}
       </div>
 
       <aside class="log card">
@@ -627,7 +645,7 @@
     <StoppageSheet bind:open={sStop.open} {at} {ctx} />
     <TallySheet bind:open={sTally.open} {ctx} />
     <EditSheet bind:open={sEdit.open} entry={editing} {ctx} />
-    <SetupSheet bind:open={sSetup.open} {event} {cfg} />
+    {#if canSet}<SetupSheet bind:open={sSetup.open} {event} {cfg} />{/if}
   {/if}
 {/if}
 
@@ -894,6 +912,9 @@
     display: inline-flex;
     align-items: center;
     font-weight: 700;
+  }
+  .card.warn-line {
+    padding: var(--s-3) var(--s-4);
   }
   .warn-line :global(svg) {
     width: 16px;

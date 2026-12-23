@@ -20,8 +20,8 @@ import {
   type MatchState,
 } from './match';
 import { RULES, type Format } from './rugby';
-import type { SheetSlots } from './sheets';
-import type { PublishedSheet, TeamSheet } from './api';
+import { convertSlots, type SheetSlots } from './sheets';
+import type { PublishedSheet, TeamEvent, TeamSheet } from './api';
 
 export const MAX_GAMES = MAX_PERIODS / 2;
 
@@ -106,6 +106,8 @@ export type SheetLineup = {
   /** member id → shirt number (sheet slot). */
   shirt: Map<string, number>;
   hasSheet: boolean;
+  /** Set when the sheet was picked for the other format and carried over (`convertSlots`). */
+  pickedFor?: Format;
 };
 
 /** A team sheet's lineup: slots 1..starters start, the rest are the bench. */
@@ -127,6 +129,16 @@ export function sheetLineup(format: Format, slots: SheetSlots | null | undefined
 }
 
 /**
+ * The format a game is played in: the event's own, which a coach can change after picking the
+ * team. An event that names none goes by its sheet, then the team's usual format.
+ */
+export const gameFormat = (
+  event: Pick<TeamEvent, 'format'>,
+  sheet: { format?: Format | null } | null | undefined,
+  teamDefault: Format,
+): Format => event.format ?? sheet?.format ?? teamDefault;
+
+/**
  * The line-up a game is played and counted with, the same on every device: the last published
  * sheet when there is one (players only ever have that copy), otherwise the sheet as it stands
  * (a coach recording with a sheet they never published). Later draft edits don't rewrite history.
@@ -138,9 +150,14 @@ export function matchLineup(
       })
     | null
     | undefined,
-  fallbackFormat: Format,
+  event: Pick<TeamEvent, 'format'>,
+  teamDefault: Format,
 ): SheetLineup {
-  if (!sheet) return sheetLineup(fallbackFormat, null);
-  const src = sheet.published ?? sheet;
-  return sheetLineup(src.format ?? fallbackFormat, src.slots);
+  const src = sheet?.published ?? sheet;
+  const format = gameFormat(event, src, teamDefault);
+  if (!src || (src.format ?? format) === format) return sheetLineup(format, src?.slots);
+  return {
+    ...sheetLineup(format, convertSlots(src.slots, src.format, format)),
+    pickedFor: src.format,
+  };
 }

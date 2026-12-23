@@ -122,7 +122,7 @@
         <span class="swatch" aria-hidden="true"></span>Red card
       </button>
     </div>
-    <p class="subtle">{redNote}. Change it in the event's match settings.</p>
+    <p class="subtle">{redNote}.</p>
   </div>
 </Sheet>
 

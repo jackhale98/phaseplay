@@ -4,9 +4,11 @@ import {
   assign,
   clear,
   copyFrom,
+  draftFor,
   droppedBy,
   emptyDraft,
   exportInput,
+  leftOut,
   nextEmpty,
   normalize,
   previousSheet,
@@ -30,6 +32,40 @@ const m = (id: string, positions: number[], name = id): Member => ({
   status: 'active',
   joinedAt: null,
   updatedAt: 0,
+});
+
+describe('a sheet picked for the other format', () => {
+  const xv = {
+    format: '15s' as const,
+    replacements: 8,
+    slots: Object.fromEntries(Array.from({ length: 23 }, (_, i) => [String(i + 1), `p${i + 1}`])),
+    captainId: 'p9',
+    viceId: 'p23',
+  };
+
+  it('is carried over by position, with a bench that fits', () => {
+    const d = draftFor(xv, '7s');
+    expect(d).toMatchObject({ format: '7s', replacements: 5, captainId: 'p9', viceId: null });
+    expect(d.slots).toMatchObject({ '1': 'p1', '4': 'p9', '5': 'p10', '6': 'p12', '7': 'p11' });
+    expect(Object.keys(d.slots)).toHaveLength(12);
+    expect(leftOut(xv.slots, d)).toBe(11);
+    expect(Object.keys(draftFor(xv, '7s', 2).slots)).toHaveLength(9);
+    expect(draftFor(xv, '15s', 2)).toMatchObject({ replacements: 8, slots: xv.slots });
+  });
+
+  it('goes back to 15s with gaps rather than guesses', () => {
+    const d = draftFor(draftFor(xv, '7s'), '15s');
+    expect(d.slots['9']).toBe('p9');
+    expect(d.slots['4']).toBeUndefined();
+    expect(d.slots['16']).toBe('p4');
+    expect(d.replacements).toBe(8);
+  });
+
+  it('can be copied into the next game', () => {
+    const { draft, dropped } = copyFrom(draftFor(xv, '7s'), '7s', new Set(['p9', 'p10', 'p1']));
+    expect(draft.slots).toEqual({ '1': 'p1', '4': 'p9', '5': 'p10' });
+    expect(dropped).toBe(9);
+  });
 });
 
 describe('sheet draft edits', () => {

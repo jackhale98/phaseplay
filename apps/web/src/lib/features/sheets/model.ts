@@ -4,6 +4,7 @@
  */
 import {
   RULES,
+  convertSlots,
   positionName,
   positionsFor,
   sheetSlots,
@@ -68,6 +69,25 @@ export function draftFrom(
     viceId: x.viceId ?? null,
   });
 }
+
+/** A sheet as a draft for this game's format, carried over if it was picked for the other one. */
+export function draftFor(
+  x: Parameters<typeof draftFrom>[0],
+  format: Format,
+  replacements?: number | null,
+): Draft {
+  if (x.format === format) return draftFrom(x);
+  return draftFrom({
+    ...x,
+    format,
+    replacements: replacements ?? RULES[format].defaultReplacements,
+    slots: convertSlots(x.slots, x.format, format),
+  });
+}
+
+/** How many of the players named in `slots` have no place in the draft made from them. */
+export const leftOut = (slots: SheetSlots, d: Draft) =>
+  new Set(Object.values(slots).filter(Boolean)).size - filledCount(d);
 
 /** Drop slots past the bench, empty entries and captain/vice who aren't on the sheet. */
 export function normalize(d: Draft): Draft {

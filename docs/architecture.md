@@ -157,6 +157,7 @@ type Block = {
 | Tallies | `tally { kind: lineout_won\|lineout_lost\|scrum_won\|scrum_lost\|turnover_won\|turnover_lost\|restart_won\|restart_lost\|tackle\|missed_tackle, playerId? }` |
 | Corrections | `edit { supersedesId, patch }`, `void { supersedesId }` (voiding a void puts the entry back, with its id) |
 
+- The event's `format` decides how a game is played and counted, not the sheet's: the format can change after the team is picked. A sheet picked for the other format is carried over by position (`convertSlots`) wherever it's used, until a coach saves it in the new one.
 - `game_ms` is the game clock at the moment of the event. The client derives it from the clock events, never from interval ticks.
 - The second half's clock starts again from the half length, so `game_ms` can repeat: 41:00 is first-half added time or early second half. Never order events or measure a duration with it. `reduceMatch` does both on `playMs`, the time actually played (each half at its real length). An entry belongs to the half it was recorded in, unless its time is corrected to one outside that half. Correcting the time of a half-time or full-time whistle changes that half's length.
 - A yellow upgraded to red is an `edit` of the yellow, not a second card, so it stays one player off. A 20-minute red made that way counts from the yellow. A named player never counts as more than one player off.

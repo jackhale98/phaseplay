@@ -53,6 +53,24 @@ async function putSheet(
   return id;
 }
 
+/** A published 15s team of 15 named players (no accounts needed). */
+async function fifteen(team: TeamFixture) {
+  const eventId = await match(team);
+  const members = Array.from({ length: 15 }, (_, i) => ({
+    id: uuid(),
+    displayName: `Player ${pad(i + 1)}`,
+    positions: [i + 1],
+  }));
+  for (const m of members) await team.post(`/teams/${team.teamId}/members`, m);
+  const sid = await putSheet(
+    team,
+    eventId,
+    Object.fromEntries(members.map((m, i) => [String(i + 1), m.id])),
+  );
+  await team.post(`/teams/${team.teamId}/sheets/${sid}/publish`, {});
+  return { eventId, members };
+}
+
 const slot = (page: Page, n: number, rest = '') =>
   page.getByRole('button', { name: new RegExp(`^${n}, [^:]+: ${rest}`) });
 /** Wait for sheet open animations to finish (axe reads mid-fade colours otherwise). */
@@ -214,6 +232,75 @@ test("another coach's change wins on conflict", async ({ page, team }, info) => 
   await page.keyboard.press('Delete');
   await expect(page.getByText(/someone else changed this/)).toBeVisible({ timeout: 10_000 });
   await expect(slot(page, 2, 'Player 02')).toBeVisible();
+});
+
+test('a game changed to 7s after the team was picked becomes a 7s team', async ({
+  page,
+  team,
+  axe,
+}) => {
+  const { eventId, members } = await fifteen(team);
+  await team.post(`/teams/${team.teamId}/events/${eventId}`, { format: '7s' }, 'PATCH');
+
+  // Match mode plays it as 7s at once, and says the team needs a look.
+  await openTeam(page, team.teamId, `/events/${eventId}/match`);
+  await expect(page.getByText('2 × 7 min halves')).toBeVisible();
+  await expect(page.getByText(/7 starting and 8 on the bench/)).toBeVisible();
+  await expect(page.getByText(/Players on the field: 7 v 7/)).toBeAttached();
+  await expect(page.getByText(/This team was picked for 15s, so check who starts/)).toBeVisible();
+  await axe(page);
+  await page.getByRole('link', { name: 'Open the team sheet' }).click();
+
+  // The builder has moved everyone across by position: 9 and 10 are now 4 and 5.
+  await expect(page.getByText('Team sheet · 7s')).toBeVisible();
+  await expect(slot(page, 4, members[8]!.displayName)).toBeVisible();
+  await expect(slot(page, 5, members[9]!.displayName)).toBeVisible();
+  await expect(
+    page.getByText(/It's been carried over to 7s, but 3 players don't fit/),
+  ).toBeVisible();
+  await axe(page);
+  await page.getByRole('button', { name: 'Publish changes' }).click();
+  const anyway = page.getByRole('button', { name: 'Publish anyway' });
+  await anyway.click();
+  await expect(page.getByText("Team's out.", { exact: false })).toBeVisible();
+  await expect(page.getByText(/This team was picked for 15s/)).toHaveCount(0);
+
+  await openTeam(page, team.teamId, `/events/${eventId}/match`);
+  await expect(page.getByText(/7 starting and 5 on the bench/)).toBeVisible();
+  await expect(page.getByText(/team was picked for/)).toHaveCount(0);
+});
+
+test("a format change while reviewing stops the publish: it isn't the team that was looked at", async ({
+  page,
+  team,
+}) => {
+  const { eventId, members } = await fifteen(team);
+  await openTeam(page, team.teamId, `/events/${eventId}/sheet`);
+  await slot(page, 15, 'Player 15').focus();
+  await page.keyboard.press('Delete');
+  await expect(page.getByText('Unpublished changes')).toBeVisible();
+  await page.getByRole('button', { name: 'Publish changes' }).click();
+  const anyway = page.getByRole('button', { name: 'Publish anyway' });
+  await expect(anyway).toBeVisible();
+
+  await team.post(`/teams/${team.teamId}/events/${eventId}`, { format: '7s' }, 'PATCH');
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(page.getByText(/This team was picked for 15s/)).toBeAttached();
+  await anyway.click();
+  await expect(page.getByText(/Not published: the game is now 7s/)).toBeVisible();
+  // Looked at again, the 7s team goes out.
+  await expect(slot(page, 4, members[8]!.displayName)).toBeVisible();
+  await page.getByRole('button', { name: 'Publish changes' }).click();
+  await anyway.click();
+  await expect(page.getByText("Team's out.", { exact: false })).toBeVisible();
+});
+
+test('players are told when a published team was picked for the other format', async ({ team }) => {
+  const { eventId } = await fifteen(team);
+  await team.post(`/teams/${team.teamId}/events/${eventId}`, { format: '7s' }, 'PATCH');
+  const player = await team.join('player', 'Jess Player');
+  await openTeam(player.page, team.teamId, `/events/${eventId}/sheet`);
+  await expect(player.page.getByText(/picked for 15s. The game is now 7s/)).toBeVisible();
 });
 
 test('copy from last match, versions, and PNG export in three sizes', async ({

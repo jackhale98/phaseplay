@@ -1,10 +1,47 @@
 import * as v from 'valibot';
 import { Id } from './common';
-import { FORMATS, type Format, RULES, isFrontRowCapable, slotFit, sheetSlots } from './rugby';
+import {
+  FORMATS,
+  type Format,
+  RULES,
+  isFrontRowCapable,
+  slotEquivalents,
+  slotFit,
+  sheetSlots,
+} from './rugby';
 
 /** slot number (as string) → member id or null. Starters are 1..starters, bench after. */
 export const SheetSlots = v.record(v.pipe(v.string(), v.regex(/^\d{1,2}$/)), v.nullable(Id));
 export type SheetSlots = v.InferOutput<typeof SheetSlots>;
+
+/**
+ * A line-up picked for one format, carried over to the other: players go to the matching position
+ * (9 ↔ 4, 10 ↔ 5…) and everyone else to the bench in order, starters first. The bench is not cut
+ * to size, so nobody is lost unless the caller drops them.
+ */
+export function convertSlots(slots: SheetSlots, from: Format, to: Format): SheetSlots {
+  if (from === to) return slots;
+  const left = new Map(
+    Object.entries(slots)
+      .filter((x): x is [string, string] => !!x[1])
+      .map(([k, id]) => [Number(k), id] as const)
+      .sort((a, b) => a[0] - b[0]),
+  );
+  const out: SheetSlots = {};
+  const move = (a: number, b: number) => {
+    const id = left.get(a);
+    if (!id || out[String(b)]) return;
+    out[String(b)] = id;
+    left.delete(a);
+  };
+  for (let seven = 1; seven <= RULES['7s'].starters; seven++)
+    for (const fifteen of slotEquivalents('7s', seven))
+      if (to === '7s') move(fifteen, seven);
+      else move(seven, fifteen);
+  let n = RULES[to].starters;
+  for (const id of left.values()) out[String(++n)] = id;
+  return out;
+}
 
 export const SheetPut = v.object({
   eventId: Id,

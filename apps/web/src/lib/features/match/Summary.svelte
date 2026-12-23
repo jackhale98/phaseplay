@@ -471,6 +471,12 @@
 
           <section class="card sec" aria-labelledby="h-min">
             <h2 id="h-min">Minutes played</h2>
+            {#if v.lineup?.pickedFor}
+              <p class="subtle">
+                The team sheet was picked for {v.lineup.pickedFor} and this game is {v.cfg.format},
+                so minutes may be off.
+              </p>
+            {/if}
             {#if minutes.length}
               <ul class="list bars mins">
                 {#each minutes as m (m.id)}
