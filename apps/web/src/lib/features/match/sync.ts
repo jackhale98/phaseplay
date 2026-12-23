@@ -32,9 +32,13 @@ export class MatchSync {
 
   /** Load the local copy now, then merge the server copy when reachable. */
   async open(): Promise<void> {
+    await this.loadLocal();
+    await this.refresh();
+  }
+
+  async loadLocal(): Promise<void> {
     const local = await this.deps.loadLocal(this.eventId).catch(() => [] as MatchEvent[]);
     this.set(mergeLogs(this.events, local));
-    await this.refresh();
   }
 
   /** Merge the server log; re-queue local-only events that never made it into the outbox. */

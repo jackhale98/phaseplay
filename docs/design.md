@@ -69,6 +69,8 @@ The brand kit lives in `brand/` (see `brand/README.md`); `scripts/brand/build.py
     - The chime and vibration can be toggled.
 12. **Match mode:** large game clock with time off/on, score, and players on field (15 v 14).
     - Primary buttons: Score, Penalty, Card, Sub and Stoppage. Each opens a 1–2 tap sheet that pre-fills the game time.
+    - The Card sheet lists yellows still in the bin, each with *Upgrade to red*. A card's colour can also be corrected from the log.
+    - *Kick off* and later starts first check for a start on another device (a few seconds at most, not at all offline).
     - Active sin-bin countdowns are shown, along with a scrollable timeline with edit and undo.
 13. **Settings:**
     - account: passkeys, recovery codes, sign out everywhere, export, delete

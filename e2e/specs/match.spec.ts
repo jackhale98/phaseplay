@@ -268,6 +268,136 @@ test('a first half that runs over keeps sin bins and halves straight', async ({ 
   await expect(pens).not.toContainText('2nd half');
 });
 
+test('a yellow upgraded to red is still one player off', async ({ page, team, axe }) => {
+  const { eventId } = await setup(team);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await openRecorder(page, team, eventId);
+  await page.getByRole('button', { name: 'Kick off' }).click();
+  await action(page, 'Card').click();
+  const sheet = page.getByRole('dialog', { name: 'Card' });
+  await sheet.getByRole('button', { name: 'Yellow card' }).click();
+  await expect(page.getByText(/Players on the field: 15 v 14/)).toBeVisible();
+
+  await action(page, 'Card').click();
+  await expect(sheet.getByRole('region', { name: 'In the sin bin' })).toContainText('Harlow');
+  await axe(page);
+  await sheet.getByRole('button', { name: 'Upgrade to red' }).click();
+  await expect(page.getByText(/Players on the field: 15 v 14/)).toBeVisible();
+  const bin = page.getByRole('list', { name: 'Sin bin' });
+  await expect(bin.getByRole('listitem')).toHaveCount(1);
+  await expect(bin).toContainText('Off');
+
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(bin).toContainText(/0?9:\d\d|10:00/);
+  await expect(page.getByText(/Players on the field: 15 v 14/)).toBeVisible();
+
+  // Long after the toast has gone, the entry itself can be put right.
+  const edit = page.getByRole('dialog', { name: /^Edit (Yellow|Red) card/ });
+  await page.getByRole('button', { name: /^Edit Yellow card/ }).click();
+  await edit.getByRole('radio', { name: 'Red' }).click();
+  await axe(page);
+  await edit.getByRole('button', { name: 'Save changes' }).click();
+  await expect(bin).toContainText('Off');
+  await page.getByRole('button', { name: /^Edit Red card/ }).click();
+  await edit.getByRole('radio', { name: 'Yellow' }).click();
+  await edit.getByRole('button', { name: 'Save changes' }).click();
+  await expect(bin).toContainText(/0?9:\d\d|10:00/);
+});
+
+test('putting back a removed card leaves its sin bin served', async ({ page, team }) => {
+  const { eventId } = await setup(team);
+  await page.clock.install();
+  await openRecorder(page, team, eventId);
+  await freeze(page);
+  await page.getByRole('button', { name: 'Kick off' }).click();
+  await action(page, 'Card').click();
+  await page
+    .getByRole('dialog', { name: 'Card' })
+    .getByRole('button', { name: 'Yellow card' })
+    .click();
+  await page.clock.fastForward('10:00');
+  await page.getByRole('alert').getByRole('button', { name: 'Return player' }).click();
+  await expect(page.getByText(/Players on the field: 15 v 15/)).toBeVisible();
+
+  const entry = page.getByRole('button', { name: /^Edit Yellow card/ });
+  await entry.click();
+  await page
+    .getByRole('dialog', { name: /^Edit Yellow card/ })
+    .getByRole('button', { name: 'Remove' })
+    .click();
+  await expect(entry).toHaveCount(0);
+  await page.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(entry).toBeVisible();
+  await expect(page.getByText(/Players on the field: 15 v 15/)).toBeVisible();
+  await expect(page.getByRole('list', { name: 'Sin bin' })).toHaveCount(0);
+});
+
+test.describe('starting a match before its log is in', () => {
+  // These hold answers back; a service worker would answer around them.
+  test.use({ serviceWorkers: 'block' });
+
+  test('a match already under way elsewhere is not kicked off again', async ({ page, team }) => {
+    const { eventId } = await setup(team);
+    const path = `/teams/${team.teamId}/events/${eventId}/match`;
+    await team.post(path, {
+      events: [
+        {
+          id: uuid(),
+          seq: 0,
+          payload: { kind: 'period_start', period: 1 },
+          gameMs: 0,
+          wallAt: Date.now() - 5 * 60e3,
+        },
+      ],
+    });
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    await page.route(`**${path}`, async (r) => {
+      await held;
+      await r.continue();
+    });
+    await openTeam(page, team.teamId, `/events/${eventId}/match`);
+    await expect(page.getByRole('button', { name: 'Kick off' })).toBeDisabled();
+    release();
+    await expect(page.getByRole('button', { name: 'Half time' })).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'Kick off' })).toHaveCount(0);
+  });
+
+  test('a match started elsewhere while this screen was open is not kicked off again', async ({
+    page,
+    team,
+  }) => {
+    const { eventId } = await setup(team);
+    const path = `/teams/${team.teamId}/events/${eventId}/match`;
+    await openRecorder(page, team, eventId);
+    await expect(page.getByRole('button', { name: 'Kick off' })).toBeEnabled();
+    await team.post(path, {
+      events: [
+        {
+          id: uuid(),
+          seq: 0,
+          payload: { kind: 'period_start', period: 1 },
+          gameMs: 0,
+          wallAt: Date.now() - 5 * 60e3,
+        },
+      ],
+    });
+    await page.getByRole('button', { name: 'Kick off' }).click();
+    await expect(page.getByRole('button', { name: 'Half time' })).toBeEnabled();
+    await expect(timer(page)).toHaveText(/^05:/);
+    const { events } = await team.post(path, undefined, 'GET');
+    expect(events).toHaveLength(1);
+  });
+
+  test('a server that never answers does not hold up the kick-off', async ({ page, team }) => {
+    const { eventId } = await setup(team);
+    await page.route(`**/teams/${team.teamId}/events/${eventId}/match`, () => {});
+    await openTeam(page, team.teamId, `/events/${eventId}/match`);
+    await expect(page.getByRole('button', { name: 'Kick off' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Kick off' })).toBeEnabled({ timeout: 8000 });
+  });
+});
+
 test('undo last and edit an entry (recorder is accessible)', async ({ page, team, axe }) => {
   const { eventId } = await setup(team);
   // Sheets animate in; measure contrast on the settled UI.

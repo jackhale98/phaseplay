@@ -402,3 +402,122 @@ it('property: however long the halves run, minutes and order follow the match', 
     ),
   );
 });
+
+describe('cards for a player already in the bin', () => {
+  const [a, b] = [uuidv7(), uuidv7()];
+  const conf = (redCardMode: 'permanent' | 'replace_after_20') =>
+    matchConfig('15s', { redCardMode }, { starters: [a!], bench: [b!] });
+  const ko = at(0, 0, { kind: 'period_start', period: 1 });
+  const card = (min: number, colour: 'yellow' | 'red') =>
+    at(min, min, { kind: 'card', team: 'us', colour, playerId: a! });
+  const sub = (min: number) =>
+    at(min, min, { kind: 'sub', team: 'us', offId: a!, onId: b!, type: 'tactical' });
+  const run = (log: MatchEvent[], min: number, mode: 'permanent' | 'replace_after_20') =>
+    reduceMatch([ko, ...log], conf(mode), T0 + min * MIN);
+
+  it('a yellow corrected to red is one card and one player off', () => {
+    const yellow = at(10, 10, { kind: 'card', team: 'them', colour: 'yellow' });
+    const up = at(16, 10, {
+      kind: 'edit',
+      supersedesId: yellow.id,
+      patch: { colour: 'red', mode: 'permanent' },
+    });
+    const s = run([yellow, up], 25, 'permanent');
+    expect(s.onField).toEqual({ us: 15, them: 14 });
+    expect(s.sinBins).toMatchObject([{ colour: 'red', permanent: true, issuedGameMs: 10 * MIN }]);
+  });
+
+  it('a red for a player in the bin replaces the yellow', () => {
+    const s = run([card(10, 'yellow'), card(16, 'red')], 25, 'permanent');
+    expect(s.onField.us).toBe(14);
+    expect(s.sinBins.map((c) => c.colour)).toEqual(['red']);
+    expect(s.minutesPlayed[a!]).toBe(10 * MIN);
+  });
+
+  it('a 20-minute red counts from the yellow it replaces, then allows a replacement', () => {
+    const log = [card(10, 'yellow'), card(16, 'red')];
+    expect(run(log, 25, 'replace_after_20').sinBins[0]!.remainingMs).toBe(5 * MIN);
+    expect(run([...log, sub(29)], 35, 'replace_after_20').playing).toEqual([]);
+    const s = run([...log, sub(30)], 35, 'replace_after_20');
+    expect(s.playing).toEqual([b]);
+    expect(s.onField.us).toBe(15);
+  });
+
+  it('a red after the yellow was served counts from the red', () => {
+    const y = card(10, 'yellow');
+    const back = at(20, 20, { kind: 'card_return', cardId: y.id });
+    for (const log of [
+      [y, card(30, 'red')], // nobody tapped "Return"
+      [y, back, card(30, 'red')],
+    ]) {
+      const s = run(log, 35, 'replace_after_20');
+      expect(s.onField.us).toBe(14);
+      expect(s.sinBins[0]!.remainingMs).toBe(15 * MIN);
+    }
+  });
+
+  it('the same yellow recorded on two devices is one player off', () => {
+    const s = run([card(10, 'yellow'), card(10.1, 'yellow')], 12, 'permanent');
+    expect(s.onField.us).toBe(14);
+    expect(s.sinBins).toHaveLength(1);
+    // Whichever of the two is tapped back, the player is back.
+    const [y1, y2] = [card(10, 'yellow'), card(10.1, 'yellow')];
+    for (const y of [y1, y2]) {
+      const back = at(20, 20, { kind: 'card_return', cardId: y.id });
+      const r = run([y1, y2, back], 22, 'permanent');
+      expect(r.onField.us).toBe(15);
+      expect(r.playing).toEqual([a]);
+    }
+    // A later one, after the first was served but never tapped back, starts a new bin.
+    const again = run([card(10, 'yellow'), card(30, 'yellow')], 32, 'permanent');
+    expect(again.onField.us).toBe(14);
+    expect(again.sinBins[0]!.remainingMs).toBe(8 * MIN);
+  });
+
+  it('a return tapped on a device that missed the upgrade does not undo it', () => {
+    const y = card(10, 'yellow');
+    const mode = 'replace_after_20' as const;
+    const up = at(16, 10, { kind: 'edit', supersedesId: y.id, patch: { colour: 'red', mode } });
+    const back = at(20, 20, { kind: 'card_return', cardId: y.id });
+    const s = run([y, up, back], 25, mode);
+    expect(s.onField.us).toBe(14);
+    expect(s.sinBins[0]!.remainingMs).toBe(5 * MIN);
+  });
+
+  it('two different players off count as two', () => {
+    const them = (min: number, colour: 'yellow' | 'red') =>
+      at(min, min, { kind: 'card', team: 'them', colour });
+    expect(run([them(10, 'yellow'), them(12, 'red')], 14, 'permanent').onField.them).toBe(13);
+  });
+});
+
+describe('putting back a removed entry', () => {
+  it('voiding the void restores the entry itself, so what refers to it still does', () => {
+    const [a, b] = [uuidv7(), uuidv7()];
+    const conf = matchConfig('15s', null, { starters: [a!], bench: [b!] });
+    const card = at(10, 10, { kind: 'card', team: 'us', colour: 'yellow', playerId: a! });
+    const back = at(20, 20, { kind: 'card_return', cardId: card.id });
+    const base = [at(0, 0, { kind: 'period_start', period: 1 }), card, back];
+    const before = reduceMatch(base, conf, T0 + 30 * MIN);
+    expect(before.sinBins).toEqual([]);
+
+    const gone = at(31, 10, { kind: 'void', supersedesId: card.id });
+    const undone = at(32, 10, { kind: 'void', supersedesId: gone.id });
+    const goneAgain = at(33, 10, { kind: 'void', supersedesId: card.id });
+    const ids = (log: MatchEvent[]) => effectiveLog(log).map((e) => e.id);
+    expect(ids([...base, gone])).not.toContain(card.id);
+    const after = reduceMatch([...base, gone, undone], conf, T0 + 30 * MIN);
+    expect(after).toEqual(before);
+    expect(ids([...base, gone, undone, goneAgain])).not.toContain(card.id);
+  });
+
+  it('a log that voids in a circle still reduces', () => {
+    const x = uuidv7();
+    const y = uuidv7();
+    const log = [
+      ev(T0, { kind: 'void', supersedesId: y }, 0, x),
+      ev(T0 + 1, { kind: 'void', supersedesId: x }, 0, y),
+    ];
+    expect(effectiveLog(log)).toEqual([]);
+  });
+});

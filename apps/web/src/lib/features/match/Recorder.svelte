@@ -12,6 +12,7 @@
     matchConfig,
     reduceMatch,
     STOPPAGE_LABELS,
+    effectiveLog,
     type MatchEvent,
   } from '@phaseplay/shared';
   import { app } from '#lib/data/app.svelte';
@@ -38,7 +39,7 @@
   import IconTally from '@lucide/svelte/icons/tally-5';
   import IconWhistle from '@lucide/svelte/icons/whistle';
   import IconChart from '@lucide/svelte/icons/chart-line';
-  import { MatchSession } from './session.svelte';
+  import { MatchSession, TAP_WAIT_MS } from './session.svelte';
   import { configFor, describe, lineupFor, periodLabel } from './lineup';
   import { lastUndoable } from './log';
   import { gameOffsetMs, MAX_GAMES, reduceDay } from './day';
@@ -98,7 +99,16 @@
   });
 
   let said = $state('');
-  let alert = $state<{ text: string; cardId?: string } | null>(null);
+  let raised = $state<{ text: string; cardId?: string } | null>(null);
+  /** A "can come back on" prompt goes once that yellow is no longer waiting (red, removed…). */
+  const alert = $derived(
+    raised?.cardId &&
+      !st.sinBins.some(
+        (b) => b.cardId === raised?.cardId && b.colour === 'yellow' && b.remainingMs <= 0,
+      )
+      ? null
+      : raised,
+  );
   const announce = (t: string) => {
     said = '';
     queueMicrotask(() => (said = t));
@@ -152,16 +162,27 @@
   const sSetup = bind('setup');
 
   async function clockAction() {
-    if (phase === 'pre') {
-      await session.record({ kind: 'period_start', period: 1 }, 0);
-      announce('Kick-off. Clock running');
-    } else if (phase === 'live') {
+    if (phase === 'live') {
       await session.record({ kind: 'period_end', period: clock.period });
       announce(clock.period % 2 ? 'Half time' : 'Full time');
-    } else if (phase === 'break' || canNextGame) {
+    } else if (phase !== 'ended' || canNextGame) {
+      const tapped = Date.now();
       const p = clock.period + 1;
-      await session.record({ kind: 'period_start', period: p }, (p - 1) * cfg.halfMs);
-      announce(p % 2 ? `Game ${Math.ceil(p / 2)} kick-off` : '2nd half under way');
+      // This screen may have been open a while: another device can have started it meanwhile.
+      await session.catchUp(TAP_WAIT_MS);
+      // From the log, not the clock: a start from a device whose time is ahead isn't on it yet.
+      const started = effectiveLog(session.events).some(
+        (e) => e.payload.kind === 'period_start' && e.payload.period >= p,
+      );
+      if (started) return announce('Already started on another device');
+      await session.record({ kind: 'period_start', period: p }, (p - 1) * cfg.halfMs, tapped);
+      announce(
+        p === 1
+          ? 'Kick-off. Clock running'
+          : p % 2
+            ? `Game ${Math.ceil(p / 2)} kick-off`
+            : '2nd half under way',
+      );
     }
     buzz(20);
   }
@@ -200,7 +221,7 @@
 
   async function returnCard(cardId: string) {
     await session.record({ kind: 'card_return', cardId });
-    if (alert?.cardId === cardId) alert = null;
+    if (alert?.cardId === cardId) raised = null;
     buzz();
     announce('Back to full strength');
   }
@@ -211,7 +232,7 @@
   let primed = false;
   $effect(() => {
     const bins = st.sinBins;
-    if (!session.loaded) return;
+    if (!session.settled) return;
     for (const b of bins) {
       if (b.permanent || b.colour !== 'yellow') continue;
       const name =
@@ -226,14 +247,14 @@
         alerted.add(k1);
         if (primed && b.remainingMs > 0) {
           buzz([30, 60, 30]);
-          alert = { text: `1 minute left for ${name} in the bin` };
+          raised = { text: `1 minute left for ${name} in the bin` };
         }
       }
       if (b.remainingMs <= 0 && !alerted.has(k0)) {
         alerted.add(k0);
         if (primed) {
           buzz([60, 80, 60, 80, 60]);
-          alert = { text: `${name} can come back on`, cardId: b.cardId };
+          raised = { text: `${name} can come back on`, cardId: b.cardId };
         }
       }
     }
@@ -241,7 +262,7 @@
   });
   $effect(() => {
     if (alert && !alert.cardId) {
-      const t = setTimeout(() => (alert = null), 8000);
+      const t = setTimeout(() => (raised = null), 8000);
       return () => clearTimeout(t);
     }
   });
@@ -278,7 +299,7 @@
     const onVis = () => {
       if (document.visibilityState === 'visible') {
         session.now = Date.now();
-        void session.refresh();
+        void session.catchUp();
       }
     };
     document.addEventListener('visibilitychange', onVis);
@@ -421,6 +442,7 @@
               variant={phase === 'live' ? 'secondary' : 'primary'}
               size="lg"
               block
+              loading={phase !== 'live' && !session.canStart}
               onclick={clockAction}
             >
               {#snippet icon()}{#if phase === 'live'}<IconWhistle />{:else}<IconPlay
@@ -438,7 +460,7 @@
                 >Return player</Button
               >
             {:else}
-              <Button size="sm" variant="ghost" onclick={() => (alert = null)}>OK</Button>
+              <Button size="sm" variant="ghost" onclick={() => (raised = null)}>OK</Button>
             {/if}
           </div>
         {/if}

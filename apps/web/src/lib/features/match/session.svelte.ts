@@ -4,6 +4,7 @@
  * from timestamps on a 250 ms render timer: `now` is replaced, never incremented.
  */
 import {
+  activeVoids,
   clockAt,
   effectiveLog,
   type MatchConfig,
@@ -68,11 +69,21 @@ export const browserDeps: MatchSyncDeps = {
   },
 };
 
+/** How long starting a period waits for the server's log: after opening, and after the tap. */
+const OPEN_WAIT_MS = 5000;
+export const TAP_WAIT_MS = 2000;
+
 export class MatchSession {
   events = $state.raw<MatchEvent[]>([]);
   now = $state(Date.now());
   loaded = $state(false);
+  /** The first look for the server's log is over: it came, or we stopped waiting for it. */
+  settled = $state(false);
+  /** False while finding out whether another device has already started this period. */
+  canStart = $state(false);
   private sync: MatchSync;
+  private refreshing: Promise<boolean> | null = null;
+  private checks = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
@@ -84,8 +95,27 @@ export class MatchSession {
   }
 
   async open() {
-    await this.sync.open();
+    await this.sync.loadLocal();
+    await this.catchUp();
+    this.settled = true;
+    await this.refreshing;
     this.loaded = true;
+  }
+
+  /**
+   * Merge the server's log before a period is started, so a match already under way on another
+   * device isn't started again. Waits only so long, and not at all offline: the sideline must
+   * never be held up by the signal.
+   */
+  async catchUp(waitMs = OPEN_WAIT_MS) {
+    const check = ++this.checks;
+    this.canStart = false;
+    this.refreshing = this.sync.refresh();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const enough = new Promise((r) => (timer = setTimeout(r, app.online ? waitMs : 0)));
+    await Promise.race([this.refreshing, enough]);
+    clearTimeout(timer);
+    if (check === this.checks) this.canStart = true;
   }
 
   refresh() {
@@ -112,11 +142,10 @@ export class MatchSession {
     return clockAt(effectiveLog(this.events), this.cfg(), at).gameMs;
   }
 
-  /** Record a tap. `gameMs` defaults to the game clock at this instant. */
+  /** Record a tap. `gameMs` defaults to the game clock at this instant, `wallAt` to now. */
   async record(payload: MatchPayload, gameMs?: number, wallAt?: number): Promise<MatchEvent> {
     const now = Date.now();
-    const e = createEvent(this.events, payload, gameMs ?? this.gameNow(now), now);
-    if (wallAt !== undefined) e.wallAt = wallAt;
+    const e = createEvent(this.events, payload, gameMs ?? this.gameNow(now), wallAt ?? now);
     this.now = now;
     await this.sync.append(e);
     return e;
@@ -134,11 +163,10 @@ export class MatchSession {
     await this.record({ kind: 'void', supersedesId: target.id }, target.gameMs);
   }
 
-  /** Undo a removal: a fresh copy of the entry at its original wall time. */
+  /** Undo a removal, by voiding it: the entry comes back as itself, with what refers to it. */
   async restore(target: MatchEvent) {
-    const copy = await this.record(target.payload, target.gameMs, target.wallAt);
-    // Keep a corrected time marked as one: it decides which half the entry is in.
-    if (target.timeCorrected) await this.edit(copy, { gameMs: target.gameMs });
+    for (const v of activeVoids(this.events, target.id))
+      await this.record({ kind: 'void', supersedesId: v.id }, target.gameMs);
   }
 
   async edit(target: MatchEvent, change: { gameMs?: number; patch?: Record<string, unknown> }) {

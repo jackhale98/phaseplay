@@ -186,21 +186,43 @@ export function matchConfig(
 }
 
 /**
+ * The voids in force on an entry. A void can itself be voided: that is how a removed entry is put
+ * back, keeping its id, so returns and corrections that refer to it still do.
+ */
+export function activeVoids(events: MatchEvent[], id: string): MatchEvent[] {
+  const byTarget = new Map<string, MatchEvent[]>();
+  for (const e of events)
+    if (e.payload.kind === 'void') {
+      const t = e.payload.supersedesId;
+      byTarget.set(t, [...(byTarget.get(t) ?? []), e]);
+    }
+  return voidsOn(byTarget, id, new Set());
+}
+
+function voidsOn(byTarget: Map<string, MatchEvent[]>, id: string, seen: Set<string>): MatchEvent[] {
+  if (seen.has(id)) return [];
+  const path = new Set(seen).add(id);
+  return (byTarget.get(id) ?? []).filter((e) => !voidsOn(byTarget, e.id, path).length);
+}
+
+/**
  * Resolve edits and voids: returns the effective log, ordered by (wallAt, seq, id), i.e. as
  * recorded. `reduceMatch` puts it in match order, which needs the clock.
  */
 export function effectiveLog(events: MatchEvent[]): MatchEvent[] {
   const sorted = [...events].sort(byOrder);
-  const voided = new Set<string>();
+  const voids = new Map<string, MatchEvent[]>();
   const edits = new Map<string, MatchEvent[]>();
   for (const e of sorted) {
-    if (e.payload.kind === 'void') voided.add(e.payload.supersedesId);
+    if (e.payload.kind === 'void')
+      voids.set(e.payload.supersedesId, [...(voids.get(e.payload.supersedesId) ?? []), e]);
     if (e.payload.kind === 'edit')
       edits.set(e.payload.supersedesId, [...(edits.get(e.payload.supersedesId) ?? []), e]);
   }
   const out: MatchEvent[] = [];
   for (const e of sorted) {
-    if (e.payload.kind === 'void' || e.payload.kind === 'edit' || voided.has(e.id)) continue;
+    if (e.payload.kind === 'void' || e.payload.kind === 'edit') continue;
+    if (voidsOn(voids, e.id, new Set()).length) continue;
     let cur = e;
     for (const ed of edits.get(e.id) ?? []) {
       if (ed.payload.kind !== 'edit') continue;
@@ -467,7 +489,10 @@ export function reduceMatch(events: MatchEvent[], cfg: MatchConfig, now: number)
   const penalties: MatchState['penalties'] = { for: 0, against: 0, byPeriod: {} };
   const penaltiesByOffence: Record<string, number> = {};
   const tallies: MatchState['tallies'] = {};
-  const cards = new Map<string, SinBin & { returned: boolean }>();
+  /** `from` and `until`: when the time off starts and ends, on `playMs`. */
+  const cards = new Map<string, SinBin & { returned: boolean; from: number; until: number }>();
+  /** A card that only repeats one already in force → that card, so its return still counts. */
+  const sameAs = new Map<string, string>();
   const playing = new Set(cfg.starters);
   const bench = new Set(cfg.bench);
   const onSince = new Map<string, number>();
@@ -514,28 +539,50 @@ export function reduceMatch(events: MatchEvent[], cfg: MatchConfig, now: number)
       case 'card': {
         const permanent = p.colour === 'red' && (p.mode ?? cfg.redCardMode) === 'permanent';
         const dur = p.colour === 'yellow' ? cfg.sinBinMs : RED_REPLACE_MS;
+        // A named player is only ever one player off, whatever is recorded on top.
+        const named = p.team === 'us' ? p.playerId : null;
+        const open = named
+          ? [...cards.values()].find((c) => !c.returned && c.team === 'us' && c.playerId === named)
+          : undefined;
+        let from = at;
+        if (open) {
+          const running = open.permanent || at < open.until;
+          // Already sent off, or the same yellow from a second device.
+          if (open.colour === 'red' || (p.colour === 'yellow' && running)) {
+            sameAs.set(e.id, open.cardId);
+            break;
+          }
+          open.returned = true;
+          // A yellow upgraded to red: the player has been off since the yellow.
+          if (running) from = open.from;
+        }
+        const until = permanent ? Infinity : from + dur;
         cards.set(e.id, {
           cardId: e.id,
           team: p.team,
           playerId: p.playerId ?? null,
           colour: p.colour,
           issuedGameMs: e.gameMs,
-          remainingMs: permanent ? Infinity : Math.max(0, at + dur - playNow),
+          remainingMs: Math.max(0, until - playNow),
           permanent,
           returned: false,
+          from,
+          until,
         });
         if (p.team === 'us' && p.playerId && playing.has(p.playerId)) {
           goOff(p.playerId, at);
           playing.delete(p.playerId);
           if (p.colour === 'red' && !permanent) sentOff.set(p.playerId, { cardId: e.id, at });
-        }
+        } else if (named && open && p.colour === 'red' && !permanent)
+          sentOff.set(named, { cardId: e.id, at: from });
         break;
       }
       case 'card_return': {
-        const c = cards.get(p.cardId);
-        if (c && !c.permanent && !c.returned) {
+        const c = cards.get(sameAs.get(p.cardId) ?? p.cardId);
+        // Only a yellow is returned from. One upgraded since (by another device) stays off.
+        if (c && c.colour === 'yellow' && !c.returned) {
           c.returned = true;
-          if (c.team === 'us' && c.playerId && c.colour === 'yellow') {
+          if (c.team === 'us' && c.playerId) {
             playing.add(c.playerId);
             goOn(c.playerId, at);
           }
@@ -593,7 +640,7 @@ export function reduceMatch(events: MatchEvent[], cfg: MatchConfig, now: number)
     score,
     progression,
     onField: { us: starters - down('us'), them: starters - down('them') },
-    sinBins: sinBins.map(({ returned: _r, ...c }) => c),
+    sinBins: sinBins.map(({ returned: _r, from: _f, until: _u, ...c }) => c),
     penalties,
     penaltiesByOffence,
     tallies,
