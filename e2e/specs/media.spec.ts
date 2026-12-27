@@ -268,189 +268,197 @@ test('a coach uploads a drill from pictures, and sees them while running the pra
   await expect(page.getByRole('dialog')).toContainText(/2 (of|\/) 2/);
 });
 
-test('closing the upload without pictures leaves no empty drill', async ({ page, team }) => {
-  await openTeam(page, team.teamId, '/playbook?tab=drills');
-  await page.getByRole('button', { name: 'Upload a drill' }).first().click();
-  const sheet = page.getByRole('dialog', { name: 'Upload a drill' });
-  await sheet.getByLabel('Name').fill('Half made');
-  await sheet.locator('input[type="file"]').setInputFiles([asset(1)]);
-  await expect(sheet.getByText(/800×500 · \d+ KB/)).toBeVisible({ timeout: 15_000 });
-  await page.route('**/drills/*/media', (r) =>
-    r.fulfill({ status: 500, json: { error: { code: 'internal', message: 'Upload broke' } } }),
-  );
-  await sheet.getByRole('button', { name: 'Save drill' }).click();
-  await expect(sheet.getByRole('alert')).toBeVisible();
-  await sheet.getByRole('button', { name: 'Cancel' }).click();
-  await expect(sheet).toBeHidden();
-  await expect(page.getByRole('link', { name: /Half made/ })).toHaveCount(0);
-  await page.reload();
-  await expect(page.getByRole('list', { name: 'Drills' })).toBeVisible();
-  await expect(page.getByRole('link', { name: /Half made/ })).toHaveCount(0);
-});
+test.describe('uploads that go wrong', () => {
+  // WebKit doesn't show the test a request the service worker has seen, so none could be broken.
+  test.use({ serviceWorkers: 'block' });
 
-test('a drill whose first answer got lost is not left behind twice', async ({ page, team }) => {
-  await openTeam(page, team.teamId, '/playbook?tab=drills');
-  await page.getByRole('button', { name: 'Upload a drill' }).first().click();
-  const sheet = page.getByRole('dialog', { name: 'Upload a drill' });
-  await sheet.getByLabel('Name').fill('Weak signal');
-  await sheet.locator('input[type="file"]').setInputFiles([asset(1)]);
-  await expect(sheet.getByText(/800×500 · \d+ KB/)).toBeVisible({ timeout: 15_000 });
-  let lost = false;
-  await page.route('**/drills', async (r) => {
-    if (lost || r.request().method() !== 'POST') return r.fallback();
-    lost = true;
-    await r.fetch(); // it lands, but the answer never gets back
-    await r.abort();
-  });
-  await sheet.getByRole('button', { name: 'Save drill' }).click();
-  await expect(sheet.getByRole('alert')).toBeVisible();
-  expect(lost).toBe(true);
-  await sheet.getByRole('button', { name: 'Save drill' }).click();
-  await expect(page).toHaveURL(/\/drills\/[^/?]+$/, { timeout: 20_000 });
-  await page.goto('/playbook?tab=drills');
-  await expect(page.getByRole('link', { name: /Weak signal/ })).toHaveCount(1);
-});
-
-for (const kind of ['play', 'drill'] as const)
-  test(`a ${kind} upload that breaks off half way carries on where it stopped`, async ({
-    page,
-    team,
-  }) => {
-    await openTeam(page, team.teamId, kind === 'play' ? '/playbook' : '/playbook?tab=drills');
-    await page
-      .getByRole('button', { name: `Upload a ${kind}` })
-      .first()
-      .click();
-    const sheet = page.getByRole('dialog', { name: `Upload a ${kind}` });
-    await sheet.getByLabel('Name', { exact: true }).fill('Two pictures');
-    await sheet.locator('input[type="file"]').setInputFiles([asset(1), asset(2)]);
-    await expect(sheet.getByText(/800×500 · \d+ KB/)).toHaveCount(2, { timeout: 15_000 });
-    let n = 0;
-    await page.route(`**/${kind}s/*/media`, (r) =>
-      r.request().method() === 'POST' && ++n === 2 ? r.abort() : r.fallback(),
+  test('closing the upload without pictures leaves no empty drill', async ({ page, team }) => {
+    await openTeam(page, team.teamId, '/playbook?tab=drills');
+    await page.getByRole('button', { name: 'Upload a drill' }).first().click();
+    const sheet = page.getByRole('dialog', { name: 'Upload a drill' });
+    await sheet.getByLabel('Name').fill('Half made');
+    await sheet.locator('input[type="file"]').setInputFiles([asset(1)]);
+    await expect(sheet.getByText(/800×500 · \d+ KB/)).toBeVisible({ timeout: 15_000 });
+    await page.route('**/drills/*/media', (r) =>
+      r.fulfill({ status: 500, json: { error: { code: 'internal', message: 'Upload broke' } } }),
     );
-    await sheet.getByRole('button', { name: `Save ${kind}` }).click();
+    await sheet.getByRole('button', { name: 'Save drill' }).click();
     await expect(sheet.getByRole('alert')).toBeVisible();
-    await sheet.getByLabel('Name', { exact: true }).fill('Both pictures');
-    await sheet.getByRole('button', { name: `Save ${kind}` }).click();
-    await expect(page).toHaveURL(new RegExp(`/${kind}s/[^/?]+$`), { timeout: 20_000 });
-    expect(n).toBe(3); // the first picture isn't sent again
-    await expect(page.getByRole('heading', { name: 'Both pictures' })).toBeVisible();
+    await sheet.getByRole('button', { name: 'Cancel' }).click();
+    await expect(sheet).toBeHidden();
+    await expect(page.getByRole('link', { name: /Half made/ })).toHaveCount(0);
     await page.reload();
-    await expect(page.getByRole('button', { name: /page 1 of 2\. Open full/ })).toBeVisible();
-    await page.goto(kind === 'play' ? '/playbook' : '/playbook?tab=drills');
-    await expect(page.getByRole('link', { name: /(Two|Both) pictures/ })).toHaveCount(1);
+    await expect(page.getByRole('list', { name: 'Drills' })).toBeVisible();
+    await expect(page.getByRole('link', { name: /Half made/ })).toHaveCount(0);
   });
 
-for (const kind of ['play', 'drill'] as const) {
-  const list = kind === 'play' ? '/playbook' : '/playbook?tab=drills';
-  const openUpload = async (page: Page, name: string, pictures: string[]) => {
-    await page
-      .getByRole('button', { name: `Upload a ${kind}` })
-      .first()
-      .click();
-    const sheet = page.getByRole('dialog', { name: `Upload a ${kind}` });
-    await sheet.getByLabel('Name', { exact: true }).fill(name);
-    await sheet.locator('input[type="file"]').setInputFiles(pictures);
-    await expect(sheet.getByText(/800×500 · \d+ KB/)).toHaveCount(pictures.length, {
-      timeout: 15_000,
-    });
-    return sheet;
-  };
-  /** Titles the server has. */
-  const saved = async (team: TeamFixture) => {
-    const r = await team.owner.api.get(`/api/v1/teams/${team.teamId}/sync`);
-    const rows = (
-      (await r.json()) as Record<string, { title: string; deletedAt: number | null }[]>
-    )[`${kind}s`]!;
-    return rows.filter((x) => !x.deletedAt).map((x) => x.title);
-  };
-
-  test(`a picture taken out after a ${kind} upload broke off stays out`, async ({ page, team }) => {
-    await openTeam(page, team.teamId, list);
-    const sheet = await openUpload(page, 'One of three', [asset(1), asset(2), asset(1)]);
-    let n = 0;
-    await page.route(`**/${kind}s/*/media`, async (r) => {
-      if (r.request().method() !== 'POST' || ++n !== 2) return r.fallback();
-      await r.fetch(); // the second lands, but its answer never gets back
+  test('a drill whose first answer got lost is not left behind twice', async ({ page, team }) => {
+    await openTeam(page, team.teamId, '/playbook?tab=drills');
+    await page.getByRole('button', { name: 'Upload a drill' }).first().click();
+    const sheet = page.getByRole('dialog', { name: 'Upload a drill' });
+    await sheet.getByLabel('Name').fill('Weak signal');
+    await sheet.locator('input[type="file"]').setInputFiles([asset(1)]);
+    await expect(sheet.getByText(/800×500 · \d+ KB/)).toBeVisible({ timeout: 15_000 });
+    let lost = false;
+    await page.route('**/drills', async (r) => {
+      if (lost || r.request().method() !== 'POST') return r.fallback();
+      lost = true;
+      await r.fetch(); // it lands, but the answer never gets back
       await r.abort();
     });
-    await sheet.getByRole('button', { name: `Save ${kind}` }).click();
+    await sheet.getByRole('button', { name: 'Save drill' }).click();
     await expect(sheet.getByRole('alert')).toBeVisible();
-    // The first two are on the server; only the third is wanted.
-    await sheet.getByRole('button', { name: /^Remove (page|photo) 1$/ }).click();
-    await sheet.getByRole('button', { name: /^Remove (page|photo) 1$/ }).click();
-    await sheet.getByRole('button', { name: `Save ${kind}` }).click();
-    await expect(page).toHaveURL(new RegExp(`/${kind}s/[^/?]+$`), { timeout: 20_000 });
-    const id = page.url().split('/').pop()!;
-    const r = await team.owner.api.get(`/api/v1/teams/${team.teamId}/${kind}s/${id}`);
-    const row = ((await r.json()) as Record<string, { media: unknown[] }>)[kind]!;
-    expect(row.media).toHaveLength(1);
+    expect(lost).toBe(true);
+    await sheet.getByRole('button', { name: 'Save drill' }).click();
+    await expect(page).toHaveURL(/\/drills\/[^/?]+$/, { timeout: 20_000 });
+    await page.goto('/playbook?tab=drills');
+    await expect(page.getByRole('link', { name: /Weak signal/ })).toHaveCount(1);
   });
 
-  test(`leaving the page while a ${kind} is saved leaves nothing behind`, async ({
-    page,
-    team,
-  }) => {
-    await openTeam(page, team.teamId, list);
-    // Before the server has answered, and with the first picture on its way.
-    for (const at of [`**/${kind}s`, `**/${kind}s/*/media`]) {
-      await openUpload(page, 'Left behind', [asset(1)]);
+  for (const kind of ['play', 'drill'] as const)
+    test(`a ${kind} upload that breaks off half way carries on where it stopped`, async ({
+      page,
+      team,
+    }) => {
+      await openTeam(page, team.teamId, kind === 'play' ? '/playbook' : '/playbook?tab=drills');
+      await page
+        .getByRole('button', { name: `Upload a ${kind}` })
+        .first()
+        .click();
+      const sheet = page.getByRole('dialog', { name: `Upload a ${kind}` });
+      await sheet.getByLabel('Name', { exact: true }).fill('Two pictures');
+      await sheet.locator('input[type="file"]').setInputFiles([asset(1), asset(2)]);
+      await expect(sheet.getByText(/800×500 · \d+ KB/)).toHaveCount(2, { timeout: 15_000 });
+      let n = 0;
+      await page.route(`**/${kind}s/*/media`, (r) =>
+        r.request().method() === 'POST' && ++n === 2 ? r.abort() : r.fallback(),
+      );
+      await sheet.getByRole('button', { name: `Save ${kind}` }).click();
+      await expect(sheet.getByRole('alert')).toBeVisible();
+      await sheet.getByLabel('Name', { exact: true }).fill('Both pictures');
+      await sheet.getByRole('button', { name: `Save ${kind}` }).click();
+      await expect(page).toHaveURL(new RegExp(`/${kind}s/[^/?]+$`), { timeout: 20_000 });
+      expect(n).toBe(3); // the first picture isn't sent again
+      await expect(page.getByRole('heading', { name: 'Both pictures' })).toBeVisible();
+      await page.reload();
+      await expect(page.getByRole('button', { name: /page 1 of 2\. Open full/ })).toBeVisible();
+      await page.goto(kind === 'play' ? '/playbook' : '/playbook?tab=drills');
+      await expect(page.getByRole('link', { name: /(Two|Both) pictures/ })).toHaveCount(1);
+    });
+
+  for (const kind of ['play', 'drill'] as const) {
+    const list = kind === 'play' ? '/playbook' : '/playbook?tab=drills';
+    const openUpload = async (page: Page, name: string, pictures: string[]) => {
+      await page
+        .getByRole('button', { name: `Upload a ${kind}` })
+        .first()
+        .click();
+      const sheet = page.getByRole('dialog', { name: `Upload a ${kind}` });
+      await sheet.getByLabel('Name', { exact: true }).fill(name);
+      await sheet.locator('input[type="file"]').setInputFiles(pictures);
+      await expect(sheet.getByText(/800×500 · \d+ KB/)).toHaveCount(pictures.length, {
+        timeout: 15_000,
+      });
+      return sheet;
+    };
+    /** Titles the server has. */
+    const saved = async (team: TeamFixture) => {
+      const r = await team.owner.api.get(`/api/v1/teams/${team.teamId}/sync`);
+      const rows = (
+        (await r.json()) as Record<string, { title: string; deletedAt: number | null }[]>
+      )[`${kind}s`]!;
+      return rows.filter((x) => !x.deletedAt).map((x) => x.title);
+    };
+
+    test(`a picture taken out after a ${kind} upload broke off stays out`, async ({
+      page,
+      team,
+    }) => {
+      await openTeam(page, team.teamId, list);
+      const sheet = await openUpload(page, 'One of three', [asset(1), asset(2), asset(1)]);
+      let n = 0;
+      await page.route(`**/${kind}s/*/media`, async (r) => {
+        if (r.request().method() !== 'POST' || ++n !== 2) return r.fallback();
+        await r.fetch(); // the second lands, but its answer never gets back
+        await r.abort();
+      });
+      await sheet.getByRole('button', { name: `Save ${kind}` }).click();
+      await expect(sheet.getByRole('alert')).toBeVisible();
+      // The first two are on the server; only the third is wanted.
+      await sheet.getByRole('button', { name: /^Remove (page|photo) 1$/ }).click();
+      await sheet.getByRole('button', { name: /^Remove (page|photo) 1$/ }).click();
+      await sheet.getByRole('button', { name: `Save ${kind}` }).click();
+      await expect(page).toHaveURL(new RegExp(`/${kind}s/[^/?]+$`), { timeout: 20_000 });
+      const id = page.url().split('/').pop()!;
+      const r = await team.owner.api.get(`/api/v1/teams/${team.teamId}/${kind}s/${id}`);
+      const row = ((await r.json()) as Record<string, { media: unknown[] }>)[kind]!;
+      expect(row.media).toHaveLength(1);
+    });
+
+    test(`leaving the page while a ${kind} is saved leaves nothing behind`, async ({
+      page,
+      team,
+    }) => {
+      await openTeam(page, team.teamId, list);
+      // Before the server has answered, and with the first picture on its way.
+      for (const at of [`**/${kind}s`, `**/${kind}s/*/media`]) {
+        await openUpload(page, 'Left behind', [asset(1)]);
+        let go = () => {};
+        const held = new Promise<void>((r) => (go = r));
+        let asked = false;
+        await page.route(at, async (r) => {
+          if (r.request().method() !== 'POST') return r.fallback();
+          asked = true;
+          await held;
+          await r.fallback().catch(() => {}); // it may have been cancelled
+        });
+        await page.getByRole('button', { name: `Save ${kind}` }).click();
+        await expect.poll(() => asked).toBe(true);
+        const gone = page.waitForRequest((r) => r.method() === 'DELETE');
+        await page
+          .locator('a[href="/schedule"]')
+          .first()
+          .evaluate((a: HTMLElement) => a.click());
+        await expect(page).toHaveURL(/\/schedule/);
+        go();
+        await gone;
+        await expect.poll(() => saved(team)).not.toContain('Left behind');
+        await expect(page).toHaveURL(/\/schedule/); // and isn't pulled away
+        await page.unroute(at);
+        await page.goto(list);
+      }
+    });
+
+    test(`opening the sheet again doesn't pick up an earlier ${kind}'s save`, async ({
+      page,
+      team,
+    }) => {
+      await openTeam(page, team.teamId, list);
       let go = () => {};
       const held = new Promise<void>((r) => (go = r));
-      let asked = false;
-      await page.route(at, async (r) => {
-        if (r.request().method() !== 'POST') return r.fallback();
-        asked = true;
-        await held;
-        await r.fallback().catch(() => {}); // it may have been cancelled
+      let n = 0;
+      await page.route(`**/${kind}s`, async (r) => {
+        if (r.request().method() === 'POST' && ++n === 1) await held;
+        return r.fallback();
       });
-      await page.getByRole('button', { name: `Save ${kind}` }).click();
-      await expect.poll(() => asked).toBe(true);
+      const first = await openUpload(page, 'First go', [asset(1)]);
+      await first.getByRole('button', { name: `Save ${kind}` }).click();
+      await expect.poll(() => n).toBe(1);
+      await first.getByRole('button', { name: 'Close' }).click();
+      await expect(first).toBeHidden();
+      const second = await openUpload(page, 'Second go', [asset(2)]);
       const gone = page.waitForRequest((r) => r.method() === 'DELETE');
-      await page
-        .locator('a[href="/schedule"]')
-        .first()
-        .evaluate((a: HTMLElement) => a.click());
-      await expect(page).toHaveURL(/\/schedule/);
       go();
       await gone;
-      await expect.poll(() => saved(team)).not.toContain('Left behind');
-      await expect(page).toHaveURL(/\/schedule/); // and isn't pulled away
-      await page.unroute(at);
-      await page.goto(list);
-    }
-  });
-
-  test(`opening the sheet again doesn't pick up an earlier ${kind}'s save`, async ({
-    page,
-    team,
-  }) => {
-    await openTeam(page, team.teamId, list);
-    let go = () => {};
-    const held = new Promise<void>((r) => (go = r));
-    let n = 0;
-    await page.route(`**/${kind}s`, async (r) => {
-      if (r.request().method() === 'POST' && ++n === 1) await held;
-      return r.fallback();
+      await expect(second.getByLabel('Name', { exact: true })).toHaveValue('Second go');
+      await second.getByRole('button', { name: `Save ${kind}` }).click();
+      await expect(page).toHaveURL(new RegExp(`/${kind}s/[^/?]+$`), { timeout: 20_000 });
+      await expect(page.getByRole('heading', { name: 'Second go' })).toBeVisible();
+      await expect.poll(() => saved(team)).toContain('Second go');
+      await expect.poll(() => saved(team)).not.toContain('First go');
     });
-    const first = await openUpload(page, 'First go', [asset(1)]);
-    await first.getByRole('button', { name: `Save ${kind}` }).click();
-    await expect.poll(() => n).toBe(1);
-    await first.getByRole('button', { name: 'Close' }).click();
-    await expect(first).toBeHidden();
-    const second = await openUpload(page, 'Second go', [asset(2)]);
-    const gone = page.waitForRequest((r) => r.method() === 'DELETE');
-    go();
-    await gone;
-    await expect(second.getByLabel('Name', { exact: true })).toHaveValue('Second go');
-    await second.getByRole('button', { name: `Save ${kind}` }).click();
-    await expect(page).toHaveURL(new RegExp(`/${kind}s/[^/?]+$`), { timeout: 20_000 });
-    await expect(page.getByRole('heading', { name: 'Second go' })).toBeVisible();
-    await expect.poll(() => saved(team)).toContain('Second go');
-    await expect.poll(() => saved(team)).not.toContain('First go');
-  });
-}
+  }
+});
 
 test('a viewed picture play reopens offline', async ({ page, context, team }, info) => {
   const { id } = await apiPicturePlay(team, 'team', 'Field day exit');
