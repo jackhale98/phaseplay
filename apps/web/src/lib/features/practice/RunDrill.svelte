@@ -20,12 +20,16 @@
 
   let show = $state(false);
   let full = $state.raw<DrillFull | null>(null);
+  // Only what identifies the drill: the runner's clock hands us a new `drill` object four times a
+  // second, and loading on each one tore the diagram down and drew it again (it flickered).
+  const id = $derived(drill.id);
+  const version = $derived(drill.version);
+  const wanted = $derived(show && drill.hasDiagram);
   $effect(() => {
-    const d = drill;
-    full = null;
-    if (!d.hasDiagram || !show || !app.teamId) return;
+    if (!wanted || !app.teamId) return;
     let alive = true;
-    void fetchDrill(app.teamId, d.id, d.version).then((x) => alive && (full = x));
+    // A newer version replaces the diagram when it arrives; until then the old one stays up.
+    void fetchDrill(app.teamId, id, version).then((x) => alive && x && (full = x));
     return () => {
       alive = false;
     };
@@ -52,7 +56,7 @@
       ></Button
     >
     {#if show}
-      {#if full?.diagram}
+      {#if full?.id === id && full.diagram}
         <DrillPreview play={full.diagram} playing label="Diagram: {what}" height="240px" />
       {:else}
         <div class="dg-sk" aria-busy="true"></div>

@@ -228,6 +228,21 @@ test('runner is accessible before and during a session', async ({ page, team, ax
   await expect(page.getByRole('button', { name: 'Resume' })).toBeVisible();
 });
 
+test('the diagram stays up and plays while the clock runs', async ({ page, team }) => {
+  const planId = await planViaApi(team, [['Channel passing lines', 10]]);
+  await openTeam(page, team.teamId, `/practice/${planId}/run`);
+  await page.getByRole('button', { name: 'Start session' }).click();
+  await page.getByRole('button', { name: 'Show diagram' }).click();
+  const canvas = page.getByRole('region', { name: 'Channel passing lines' }).locator('canvas');
+  await expect(canvas).toBeVisible();
+  // The same canvas all along, not one drawn afresh on every tick of the clock (it flickered).
+  const first = await canvas.elementHandle();
+  const clock = await page.getByTestId('countdown').textContent();
+  await expect(page.getByTestId('countdown')).not.toHaveText(clock!);
+  await page.waitForTimeout(1000);
+  expect(await first!.evaluate((el) => el.isConnected)).toBe(true);
+});
+
 test('assistant coaches follow the live session: both groups, their own countdowns, shared controls', async ({
   page,
   team,
