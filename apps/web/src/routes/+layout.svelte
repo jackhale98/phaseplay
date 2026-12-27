@@ -8,16 +8,12 @@
 
   let { children } = $props();
 
-  const TRANSITION_WAIT_MS = 300;
   // View Transitions for route changes where supported; reduced motion gets instant swaps.
   onNavigate((nav) => {
     if (!browser || !document.startViewTransition) return;
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     if (nav.from?.url.pathname === nav.to?.url.pathname) return;
     return new Promise((resolve) => {
-      // The page waits for this, so it has to end: WebKit can leave a transition unstarted (it did
-      // with a sheet open), which showed the new address over the old page.
-      setTimeout(resolve, TRANSITION_WAIT_MS);
       document.startViewTransition(async () => {
         resolve();
         await nav.complete;

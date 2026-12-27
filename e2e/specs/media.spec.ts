@@ -420,7 +420,10 @@ test.describe('uploads that go wrong', () => {
           .locator('a[href="/schedule"]')
           .first()
           .evaluate((a: HTMLElement) => a.click());
+        // The address changes first and the page a moment later (its transition): until then the
+        // sheet is still open, and an upload that finishes is simply saved.
         await expect(page).toHaveURL(/\/schedule/);
+        await expect(page.getByRole('dialog', { name: `Upload a ${kind}` })).toHaveCount(0);
         go();
         await expect.poll(() => sent, { timeout: 10_000 }).toContain('DELETE');
         await expect.poll(() => saved(team)).not.toContain('Left behind');
