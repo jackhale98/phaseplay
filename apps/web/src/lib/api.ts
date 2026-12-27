@@ -38,7 +38,10 @@ export async function api<T = unknown>(path: string, init: ReqInit = {}): Promis
     });
     text = await res.text(); // the connection can still drop here
   } catch (e) {
-    if ((e as Error).name === 'AbortError') throw e;
+    // Older browsers report a time limit (`AbortSignal.timeout`) as an abort too: only the signal
+    // knows. That's a connection problem, not someone cancelling.
+    const timedOut = (init.signal?.reason as Error | undefined)?.name === 'TimeoutError';
+    if ((e as Error).name === 'AbortError' && !timedOut) throw e;
     throw new ApiError(0, 'network', "You're offline. We'll sync when you're back.");
   }
   let data: unknown;

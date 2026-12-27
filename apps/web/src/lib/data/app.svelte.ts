@@ -23,7 +23,6 @@ import {
   loadSnapshot,
   steady,
   updateSnapshot,
-  within,
   type OutboxEntry,
   type Optimistic,
   type VersionedEntity,
@@ -96,6 +95,12 @@ function applyOps(snap: TeamSnapshot, ops: Optimistic[]): TeamSnapshot {
     (rows as Record<string, unknown>)[op.entity] = table;
   }
   return { ...snap, rows };
+}
+
+/** From version `v` along our own saves (`from → to`) to the version they led to. */
+function follow(chain: Record<number, number>, v: number): number {
+  for (let to = chain[v]; to !== undefined && to > v; to = chain[v]) v = to;
+  return v;
 }
 
 function mergeSync(prev: TeamSnapshot | null, res: SyncResponse): TeamSnapshot {
@@ -271,6 +276,10 @@ class AppState {
   private refused = new Set<string>();
   /** Sent, but the device wouldn't take them out of the queue: `seq`s not to send again. */
   private done = new Set<number>();
+  /** Ids sent without the queue, because it didn't answer. It may have stored them after all. */
+  private direct = new Set<string>();
+  /** Something in this run of the queue has to be tried again soon. */
+  private tryAgain = false;
   private retryMs = RETRY_FIRST_MS;
   /** entity:id → (version we sent → version the server returned) for our own writes. */
   private ownVersions: Record<string, Record<number, number>> = {};
@@ -489,6 +498,7 @@ class AppState {
       const d = await db();
       return teamId ? d.getAllFromIndex('outbox', 'team', teamId) : d.getAll('outbox');
     });
+    for (const e of all) if (e.seq !== undefined && this.direct.has(e.id)) this.done.add(e.seq);
     return all.filter((e) => e.seq === undefined || !this.done.has(e.seq));
   }
   private outbox(teamId?: string): Promise<OutboxEntry[]> {
@@ -509,7 +519,9 @@ class AppState {
 
   private async countPending() {
     try {
-      this.pending = (await this.queued()).length;
+      const queued = await this.queued();
+      const ids = new Set(queued.map((e) => e.id));
+      this.pending = queued.length + [...this.adding].filter((e) => !ids.has(e.id)).length;
     } catch {
       return; // unknown: what was waiting still is
     }
@@ -541,18 +553,24 @@ class AppState {
    */
   async ownVersion(entity: VersionedEntity, id: string, v: number): Promise<number> {
     const key = `${entity}:${id}`;
-    const chain = { ...(await this.storedOwn(key)), ...this.ownVersions[key] };
-    for (let to = chain[v]; to !== undefined && to > v; to = chain[v]) v = to;
-    return v;
+    const stored = await this.storedOwn(key).catch(() => ({}));
+    return follow({ ...stored, ...this.ownVersions[key] }, v);
   }
   private async recordOwn(entity: VersionedEntity, id: string, from: number, to: number) {
     const key = `${entity}:${id}`;
-    const chain = { ...(await this.storedOwn(key)), ...this.ownVersions[key], [from]: to };
+    this.ownVersions[key] = { ...this.ownVersions[key], [from]: to };
+    const stored = await this.storedOwn(key).catch(() => ({}));
+    const chain = { ...stored, ...this.ownVersions[key] };
     this.ownVersions[key] = chain;
-    await within(kv.set(`own:${key}`, chain)).catch(() => {});
+    await steady(async () => (await db()).put('kv', chain, `own:${key}`)).catch(() => {});
   }
-  private storedOwn = (key: string) =>
-    within(kv.get<Record<number, number>>(`own:${key}`)).catch(() => undefined);
+  /** Rejects when the device can't say, which isn't the same as no saves of our own. */
+  private storedOwn(key: string): Promise<Record<number, number>> {
+    return steady(async () => {
+      const chain = await (await db()).get('kv', `own:${key}`);
+      return (chain ?? {}) as Record<number, number>;
+    });
+  }
 
   /**
    * Queue a write. The optimistic ops apply now; the request is sent by the outbox (with
@@ -605,25 +623,26 @@ class AppState {
     if (this.snap && this.snap.teamId === teamId && full.optimistic)
       this.snap = applyOps(this.snap, full.optimistic);
     this.adding.add(full);
+    this.pending++;
+    this.status = this.online ? 'pending' : 'offline';
     try {
-      if (full.keep)
-        await steady(async () => {
-          const tx = (await db()).transaction('outbox', 'readwrite');
-          // Safe to repeat: the first try may have been stored after all.
-          if (!(await tx.store.getAll()).some((x) => x.id === full.id)) await tx.store.add(full);
-          await tx.done;
-        });
-      else await (await db()).add('outbox', full);
+      await steady(async () => {
+        const tx = (await db()).transaction('outbox', 'readwrite');
+        // Safe to repeat: the first try may have been stored after all.
+        if (!(await tx.store.getAll()).some((x) => x.id === full.id)) await tx.store.add(full);
+        await tx.done;
+      });
     } catch {
-      // No IndexedDB (private mode): send directly.
+      // No IndexedDB (private mode), or it doesn't answer: send directly, and only once.
+      this.direct.add(full.id);
       await this.send(full);
+      this.pending = Math.max(0, this.pending - 1);
+      if (!this.pending && this.status === 'pending') this.status = 'synced';
       return full.id;
     } finally {
       this.adding.delete(full);
       this.added++;
     }
-    this.pending++;
-    this.status = this.online ? 'pending' : 'offline';
     void this.flush();
     return full.id;
   }
@@ -663,6 +682,7 @@ class AppState {
     let ran = false;
     const run = async () => {
       ran = true;
+      this.tryAgain = false;
       try {
         for (const seq of [...this.done]) await this.unqueue(seq);
         // `keep` entries (the match log) and the rest don't wait for each other: a log the server
@@ -672,7 +692,7 @@ class AppState {
         for (;;) {
           const entries = await this.queued().catch(() => null);
           if (!entries) {
-            if (this.pending) this.retryLater();
+            this.tryAgain = this.pending > 0;
             break;
           }
           entries.sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
@@ -692,6 +712,7 @@ class AppState {
         }
       } finally {
         this.flushing = false;
+        if (this.tryAgain) this.retryLater();
         await this.countPending();
         if (!this.pending && this.status === 'pending') this.status = 'synced';
         if (this.flushAgain) void this.flush();
@@ -766,8 +787,15 @@ class AppState {
     let ifMatch: number | null = null;
     if (e.versionOf && e.baseVersion !== undefined) {
       // Follow our own earlier successful writes to this row (chained edits), nothing else.
-      const { entity, id } = e.versionOf;
-      ifMatch = (await this.ownVersion(entity, id, e.baseVersion ?? 0)) || null;
+      const key = `${e.versionOf.entity}:${e.versionOf.id}`;
+      const stored = await this.storedOwn(key).catch(() => null);
+      if (!stored && e.seq !== undefined) {
+        // Can't tell which version our last save led to. Wait, rather than send this with an old
+        // one and have our own save taken for someone else's.
+        this.tryAgain = true;
+        return false;
+      }
+      ifMatch = follow({ ...stored, ...this.ownVersions[key] }, e.baseVersion ?? 0) || null;
     } else if (e.versionOf) {
       // Entries queued by an older app version: resolve from the cache as before.
       const s =
@@ -784,6 +812,8 @@ class AppState {
       Object.entries(VERSIONED_RESPONSE_KEYS).find(([, ent]) => ent === e.versionOf!.entity)?.[0];
     const landed = async (res: Record<string, unknown> | null) => {
       this.retryMs = RETRY_FIRST_MS;
+      if (this.retryTimer) clearTimeout(this.retryTimer); // the wait it was set for is over
+      this.retryTimer = null;
       if (this.status === 'offline' || this.status === 'error') this.status = 'pending';
       const version = responseKey ? versionOf(res?.[responseKey]) : undefined;
       if (e.versionOf && version)
@@ -826,7 +856,7 @@ class AppState {
         }
         if (err.code === 'network') {
           this.status = 'offline';
-          this.retryLater();
+          this.tryAgain = true;
           return false;
         }
         const attempts = e.attempts + 1;
@@ -834,7 +864,8 @@ class AppState {
           await drop();
           this.settle(e.id, 'failed');
           await this.dropLater(e, 'failed', (x) => !!x.needsEarlier);
-          toasts.error(`${e.label} couldn't be saved after several tries, so it was discarded.`);
+          if (!e.quiet)
+            toasts.error(`${e.label} couldn't be saved after several tries, so it was discarded.`);
           void this.resync(e.teamId);
           return true;
         }
@@ -878,7 +909,8 @@ class AppState {
         this.settle(e.id, 'conflict');
       } else {
         const said = `${e.path} ${err.message}`;
-        if (!this.refused.has(said)) toasts.error(`${e.label} didn't save: ${err.message}`);
+        if (!e.quiet && !this.refused.has(said))
+          toasts.error(`${e.label} didn't save: ${err.message}`);
         if (e.keep) this.refused.add(said);
         this.settle(e.id, 'failed');
         await this.dropLater(e, 'failed', (x) => !!x.needsEarlier);

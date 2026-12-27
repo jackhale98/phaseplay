@@ -281,6 +281,8 @@ test('closing the upload without pictures leaves no empty drill', async ({ page,
   await sheet.getByRole('button', { name: 'Save drill' }).click();
   await expect(sheet.getByRole('alert')).toBeVisible();
   await sheet.getByRole('button', { name: 'Cancel' }).click();
+  await expect(sheet).toBeHidden();
+  await expect(page.getByRole('link', { name: /Half made/ })).toHaveCount(0);
   await page.reload();
   await expect(page.getByRole('list', { name: 'Drills' })).toBeVisible();
   await expect(page.getByRole('link', { name: /Half made/ })).toHaveCount(0);
@@ -308,6 +310,37 @@ test('a drill whose first answer got lost is not left behind twice', async ({ pa
   await page.goto('/playbook?tab=drills');
   await expect(page.getByRole('link', { name: /Weak signal/ })).toHaveCount(1);
 });
+
+for (const kind of ['play', 'drill'] as const)
+  test(`a ${kind} upload that breaks off half way carries on where it stopped`, async ({
+    page,
+    team,
+  }) => {
+    await openTeam(page, team.teamId, kind === 'play' ? '/playbook' : '/playbook?tab=drills');
+    await page
+      .getByRole('button', { name: `Upload a ${kind}` })
+      .first()
+      .click();
+    const sheet = page.getByRole('dialog', { name: `Upload a ${kind}` });
+    await sheet.getByLabel('Name', { exact: true }).fill('Two pictures');
+    await sheet.locator('input[type="file"]').setInputFiles([asset(1), asset(2)]);
+    await expect(sheet.getByText(/800×500 · \d+ KB/)).toHaveCount(2, { timeout: 15_000 });
+    let n = 0;
+    await page.route(`**/${kind}s/*/media`, (r) =>
+      r.request().method() === 'POST' && ++n === 2 ? r.abort() : r.fallback(),
+    );
+    await sheet.getByRole('button', { name: `Save ${kind}` }).click();
+    await expect(sheet.getByRole('alert')).toBeVisible();
+    await sheet.getByLabel('Name', { exact: true }).fill('Both pictures');
+    await sheet.getByRole('button', { name: `Save ${kind}` }).click();
+    await expect(page).toHaveURL(new RegExp(`/${kind}s/[^/?]+$`), { timeout: 20_000 });
+    expect(n).toBe(3); // the first picture isn't sent again
+    await expect(page.getByRole('heading', { name: 'Both pictures' })).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole('button', { name: /page 1 of 2\. Open full/ })).toBeVisible();
+    await page.goto(kind === 'play' ? '/playbook' : '/playbook?tab=drills');
+    await expect(page.getByRole('link', { name: /(Two|Both) pictures/ })).toHaveCount(1);
+  });
 
 test('a viewed picture play reopens offline', async ({ page, context, team }, info) => {
   const { id } = await apiPicturePlay(team, 'team', 'Field day exit');

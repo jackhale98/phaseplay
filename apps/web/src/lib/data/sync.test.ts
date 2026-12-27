@@ -526,9 +526,91 @@ describe('writes that must not be lost (the match log)', () => {
     await edit(app, { title: 'New' });
     await vi.waitFor(() => expect(writes().length).toBeGreaterThanOrEqual(2));
     await app.flush();
-    expect((app as unknown as { retryMs: number }).retryMs).toBe(4000);
+    const inner = app as unknown as { retryMs: number; retryTimer: unknown };
+    expect(inner.retryMs).toBe(4000);
     up = true;
     await app.flush();
     await drained();
+    // The next drop starts again from the short wait.
+    expect([inner.retryMs, inner.retryTimer]).toEqual([2000, null]);
+  });
+});
+
+describe('storage that stops answering', () => {
+  /** A request that never comes back, as after iOS has suspended the app. */
+  const hang = () => new (IDBRequest as unknown as new () => IDBRequest)() as never;
+  const serve: Handler = (r) => {
+    if (r.method === 'GET') return answer('A', { events: [event('e1', 1)] });
+    const v = Number(r.ifMatch ?? 0);
+    return { body: { event: event('e1', v + 1, r.body as Partial<TeamEvent>) } };
+  };
+
+  it("doesn't lose an ordinary change, or call it synced before it is", async () => {
+    handler = serve;
+    const app = await start();
+    vi.spyOn(IDBObjectStore.prototype, 'add').mockImplementationOnce(hang);
+    const saving = edit(app, { title: 'New' });
+    await new Promise((r) => setTimeout(r, 500));
+    expect(app.pending).toBe(1);
+    expect(app.status).not.toBe('synced');
+    await saving;
+    await vi.waitFor(() => expect(writes()).toHaveLength(1), 3000);
+    await drained();
+    await vi.waitFor(() => expect(app.pending).toBe(0));
+  }, 10_000);
+
+  it('sends a change once when it had to go around the queue, and the queue kept it too', async () => {
+    handler = serve;
+    const app = await start();
+    // The queue fails both times it's asked, yet turns out to hold the change.
+    const broken = vi.spyOn(IDBObjectStore.prototype, 'getAll').mockImplementation(() => {
+      throw new DOMException('Lost', 'UnknownError');
+    });
+    await edit(app, { title: 'New' }, { id: 'x1' });
+    expect(writes()).toHaveLength(1);
+    broken.mockRestore();
+    const d = await db();
+    await d.add('outbox', {
+      id: 'x1',
+      teamId: 'A',
+      method: 'PATCH',
+      path: '/api/v1/teams/A/events/e1',
+      body: { title: 'New' },
+      label: 'Event',
+      createdAt: 1,
+      attempts: 0,
+      nextAt: 0,
+    });
+    await app.flush();
+    await app.flush();
+    await drained();
+    expect(writes()).toHaveLength(1);
+  });
+
+  it("waits rather than taking our own save for someone else's", async () => {
+    handler = serve;
+    const first = await start();
+    await edit(first, { title: 'One' }, { baseVersion: 1 });
+    await drained();
+    first.online = false;
+    // After a reload, a second change based on the same version: only the stored note links them.
+    const app = await start();
+    const get = IDBObjectStore.prototype.get;
+    let lost = true;
+    vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementation(function (
+      this: IDBObjectStore,
+      key,
+    ) {
+      if (lost && String(key).startsWith('own:')) throw new DOMException('Lost', 'UnknownError');
+      return get.call(this, key);
+    });
+    await edit(app, { notes: 'Two' }, { baseVersion: 1 });
+    await app.flush();
+    expect(writes()).toHaveLength(1);
+    expect(await queue()).toHaveLength(1);
+    lost = false;
+    await app.flush();
+    await drained();
+    expect(writes().map((r) => r.ifMatch)).toEqual(['1', '2']);
   });
 });

@@ -29,7 +29,7 @@
   import { rememberPlay } from '#lib/features/plays/persist';
   import PagesEditor from './PagesEditor.svelte';
   import { Drafts } from './drafts.svelte';
-  import { applyList } from './upload';
+  import { applyList, discardEmpty } from './upload';
 
   type Props = { open: boolean; play?: PlayMeta | null };
   let { open = $bindable(false), play = null }: Props = $props();
@@ -44,8 +44,12 @@
   let error = $state<string | null>(null);
   let titleError = $state<string | null>(null);
   let saving = $state(false);
-  /** A new play already created by an earlier (failed or cancelled) attempt in this sheet. */
+  /**
+   * The new play this sheet is making. It keeps its id until everything is in, so saving again
+   * carries on where a failed attempt stopped; `created` once the server has said it has it.
+   */
   let createdId: string | null = null;
+  let created = false;
 
   $effect(() => {
     if (!open) return;
@@ -62,7 +66,9 @@
       error = null;
       titleError = null;
       createdId = null;
+      created = false;
     });
+    return () => untrack(closed);
   });
   onDestroy(() => drafts.dispose());
 
@@ -109,9 +115,9 @@
       description: description.trim() || null,
     };
     try {
-      let id = play?.id ?? createdId;
-      if (!id) {
-        createdId = id = uuidv7(); // known before it's sent: the answer can get lost
+      const again = !!createdId;
+      const id = play?.id ?? (createdId ??= uuidv7());
+      if (!play && !created) {
         await api(teamPath('/plays'), {
           method: 'POST',
           body: {
@@ -137,6 +143,8 @@
         };
         await app.putRow(app.teamId!, 'plays', id, meta);
         rememberPlay({ ...meta, data: picturePlaceholder(id, fields.title, format) });
+        created = true;
+        if (!open) return;
       }
       const list = await drafts.save('play', id);
       if (list) await applyList('play', id, list);
@@ -150,18 +158,23 @@
         before.tags.join(',') !== fields.tags.join(',') ||
         before.visibility !== visibility;
       if (before && changed) await patchPlay(id, { ...fields, visibility }, 'Play details');
-      else if (!before && visibility === 'team') await patchPlay(id, { visibility }, 'Sharing');
+      // The details may have changed since an attempt that got as far as creating it. And sharing.
+      const patch = { ...(again ? fields : {}), ...(visibility === 'team' ? { visibility } : {}) };
+      if (!before && Object.keys(patch).length) await patchPlay(id, patch, 'Play details');
       toasts.success(before ? 'Play updated' : 'Picture play saved');
+      createdId = null;
+      if (!open) return;
       open = false;
       if (!before) await goto(`/plays/${id}`);
     } catch (err) {
       if ((err as Error).name === 'AbortError') error = 'Upload cancelled.';
       else if (err instanceof ApiError) error = err.message;
       else error = (err as Error).message || 'Something went wrong. Try again.';
-      // Nothing uploaded: don't leave an empty play behind (Save again creates it afresh).
-      await dropEmpty();
+      const id = play?.id ?? createdId;
+      if (id && drafts.latest) await applyList('play', id, drafts.latest);
     } finally {
       saving = false;
+      if (!open) await dropEmpty();
     }
   }
 
@@ -173,23 +186,15 @@
     open = false;
   }
 
-  /** Closing mid-way: a new play with no pages yet is removed again. */
-  async function closed() {
+  /** Closed with nothing uploaded: don't leave an empty play behind. */
+  function closed() {
     drafts.cancelAll();
-    await dropEmpty();
+    if (!saving) void dropEmpty(); // otherwise once that has stopped
   }
-
-  /** Remove a play this sheet just created if none of its pages made it. */
   async function dropEmpty() {
     const id = createdId;
-    if (id && !app.snap?.rows.plays[id]?.media?.length) {
-      createdId = null;
-      try {
-        await api(teamPath(`/plays/${id}`), { method: 'DELETE' });
-      } catch {}
-      const row = app.snap?.rows.plays[id];
-      if (row) await app.putRow(app.teamId!, 'plays', id, { ...row, deletedAt: Date.now() });
-    }
+    createdId = null;
+    if (id) await discardEmpty('play', id);
   }
 </script>
 
@@ -200,7 +205,6 @@
     ? 'Add, reorder or caption pages, and change the details.'
     : 'Photos of a whiteboard, a scanned page or a screenshot. Each picture becomes a page.'}
   size="lg"
-  onclose={closed}
 >
   <form class="stack" onsubmit={save} novalidate>
     {#if !online}

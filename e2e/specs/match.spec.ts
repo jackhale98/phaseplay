@@ -792,6 +792,21 @@ test.describe('when saving goes wrong', () => {
     const kickOff = page.getByRole('button', { name: 'Kick off' });
     await expect(kickOff).toHaveAttribute('aria-busy', 'true');
     await axe(page);
+    // The server having nothing doesn't settle it: this may never have been sent.
+    await page.unroute(`**/events/${eventId}/match`);
+    await page.route(`**/events/${eventId}/match`, (r) =>
+      r.request().resourceType() !== 'fetch'
+        ? r.fallback()
+        : r.request().method() === 'GET'
+          ? r.fulfill({ json: { events: [] } })
+          : r.abort(),
+    );
+    await page.evaluate(() => dispatchEvent(new Event('online')));
+    await expect(warning).toContainText('never sent may be missing');
+    await expect(kickOff).toHaveAttribute('aria-busy', 'true');
+    // A coach who knows can still go ahead; or the device comes round.
+    await warning.getByRole('button', { name: 'Start anyway' }).click();
+    await expect(kickOff).toBeEnabled();
     await page.evaluate(() => ((window as unknown as { broken: boolean }).broken = false));
     await warning.getByRole('button', { name: 'Try again' }).click();
     await expect(warning).toHaveCount(0);

@@ -430,7 +430,9 @@
 
     <div class="grid">
       <div class="main">
-        {#if session.localRead === false}<Unsent {session} />{/if}
+        {#if session.localRead === false}
+          <Unsent {session} start={phase !== 'live' && !!clockLabel} />
+        {/if}
         <section class="clock card" aria-labelledby="clock-h">
           <div class="cl-top">
             <h2 id="clock-h" class="eyebrow">{periodLabel(clock.period, tournament)}</h2>

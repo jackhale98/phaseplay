@@ -201,4 +201,30 @@ describe('MatchSync', () => {
     expect(s.localSeen).toBe(true);
     expect(s.events.map((e) => e.payload.kind)).toEqual(['period_start', 'score']);
   });
+
+  it('says the server answered without waiting for a slow device', async () => {
+    const w = world();
+    const s = new MatchSync('m1', { ...w.deps, pendingIds: () => new Promise(() => {}) });
+    await s.loadLocal();
+    await new Promise<void>((merged) => void s.refresh(merged));
+    expect(s.serverSeen).toBe(true);
+  });
+
+  it('does not send again what the queue delivers while the server is being asked', async () => {
+    const w = world();
+    w.setOnline(false);
+    let answer = () => {};
+    const s = new MatchSync('m1', {
+      ...w.deps,
+      fetchServer: () => new Promise<MatchEvent[]>((r) => (answer = () => r([]))),
+    });
+    await s.loadLocal();
+    await tap(s, { kind: 'period_start', period: 1 }, T0);
+    const asked = s.refresh();
+    w.setOnline(true); // the queue goes out; the answer was made up before it got there
+    await tap(s, { kind: 'score', team: 'us', type: 'try' }, T0 + 1000, 1000);
+    answer();
+    await asked;
+    expect(w.sent).toEqual(s.events.map((e) => e.id));
+  });
 });

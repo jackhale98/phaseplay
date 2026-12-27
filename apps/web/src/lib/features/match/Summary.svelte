@@ -243,12 +243,15 @@
   async function pdf(src: Source) {
     const team = v.snap?.team;
     if (!team || !event) return;
+    // Taken now, like `src`: entries that arrive while this is drawn would be in one and not the other.
+    const head = common(team, null);
     const [{ renderMatchDocument }, crest] = await Promise.all([
       import('@phaseplay/diagram/export/match-document'),
       loadCrest(team),
     ]);
     return renderMatchDocument({
-      ...common(team, crest),
+      ...head,
+      team: { ...head.team, crest },
       subtitle: [event.title, v.tournament ? `Game ${gameNo}` : null, event.locationName]
         .filter(Boolean)
         .join(' · '),

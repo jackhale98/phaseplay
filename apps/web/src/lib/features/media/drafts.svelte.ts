@@ -181,6 +181,8 @@ export class Drafts {
   }
 
   private saving: AbortController | null = null;
+  /** What the server has after the last upload that worked, also when a later one failed. */
+  latest: MediaRef[] | null = null;
 
   /**
    * Upload new pages in order, then (when something else changed) set order, captions and
@@ -220,7 +222,7 @@ export class Drafts {
         d.state = 'done';
         d.progress = 1;
         d.remote = r.media;
-        list = r.list;
+        this.latest = list = r.list;
         uploaded++;
         this.status = `Uploaded ${uploaded}.`;
       }

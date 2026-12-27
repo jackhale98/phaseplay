@@ -28,6 +28,8 @@ export type OutboxEntry = {
   tried?: boolean;
   /** Drop this if an earlier queued change to the same row fails (publishing a sheet that didn't save). */
   needsEarlier?: boolean;
+  /** Housekeeping nobody asked for by name: say nothing if the server has no use for it. */
+  quiet?: boolean;
   /** The local draft (`docs` key) this write carries. It's kept until the write lands. */
   draft?: DraftRef;
   /** Applied to the cache optimistically and re-applied after every sync until sent. */

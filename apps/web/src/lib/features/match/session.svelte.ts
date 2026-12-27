@@ -119,6 +119,8 @@ export class MatchSession {
   /** The first look for the server's log is over: it came, or we stopped waiting for it. */
   settled = $state(false);
   private checked = $state(false);
+  /** A coach says the match hasn't started here, though this device can't show it. */
+  startAnyway = $state(false);
   /** False: the log on this device couldn't be read, so there may be more than what's shown. */
   localRead = $state<boolean | null>(null);
   /** Entries the server doesn't have yet. */
@@ -129,9 +131,10 @@ export class MatchSession {
   serverSeen = $state(false);
   /**
    * False while finding out whether this match is already under way: started on another device, or
-   * on this one and its storage isn't answering. Kicking off again would put two matches in one log.
+   * on this one and its storage isn't answering. Kicking off again would put two matches in one log,
+   * and the server can't tell (what's on this device may never have been sent), so a coach has to.
    */
-  canStart = $derived(this.checked && (!!this.localRead || this.serverSeen));
+  canStart = $derived(this.checked && (this.localRead === true || this.startAnyway));
   /** False when the device couldn't store the log, so closing the app could lose it. */
   savedHere = $state(true);
   private resendMs = RESEND_FIRST_MS;
@@ -196,10 +199,10 @@ export class MatchSession {
   /** Fetch the server's log for a report. False if it didn't answer in time: some may be missing. */
   async upToDate(waitMs = TAP_WAIT_MS): Promise<boolean> {
     if (app.demo) return true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const enough = new Promise<false>((r) => (timer = setTimeout(() => r(false), waitMs)));
-    const answered = await Promise.race([this.sync.refresh(), enough]);
-    clearTimeout(timer);
+    const answered = await new Promise<boolean>((r) => {
+      setTimeout(() => r(false), waitMs);
+      void this.sync.refresh(() => r(true)).then(r);
+    });
     this.now = Date.now();
     return answered;
   }

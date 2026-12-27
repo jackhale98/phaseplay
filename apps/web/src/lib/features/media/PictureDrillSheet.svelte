@@ -17,9 +17,8 @@
     type DrillCategory,
     type Visibility,
   } from '@phaseplay/shared';
-  import { api, ApiError } from '#lib/api';
+  import { ApiError } from '#lib/api';
   import { app } from '#lib/data/app.svelte';
-  import { teamPath } from '#lib/data/actions';
   import { toasts } from '#lib/stores/toast.svelte';
   import Sheet from '#lib/components/Sheet.svelte';
   import Field from '#lib/components/Field.svelte';
@@ -28,7 +27,7 @@
   import { createDrill, patchDrill } from '#lib/features/plays/actions.svelte';
   import PagesEditor from './PagesEditor.svelte';
   import { Drafts } from './drafts.svelte';
-  import { applyList } from './upload';
+  import { applyList, discardEmpty } from './upload';
 
   let { open = $bindable(false) }: { open: boolean } = $props();
 
@@ -42,8 +41,12 @@
   let error = $state<string | null>(null);
   let titleError = $state<string | null>(null);
   let saving = $state(false);
-  /** The drill already created by an earlier (failed or cancelled) attempt in this sheet. */
+  /**
+   * The drill this sheet is making. It keeps its id until everything is in, so saving again carries
+   * on where a failed attempt stopped; `created` once the server has said it has it.
+   */
   let createdId: string | null = null;
+  let created = false;
 
   $effect(() => {
     if (!open) return;
@@ -60,7 +63,9 @@
       error = null;
       titleError = null;
       createdId = null;
+      created = false;
     });
+    return () => untrack(closed);
   });
   onDestroy(() => drafts.dispose());
 
@@ -85,9 +90,9 @@
       description: description.trim(),
     };
     try {
-      const again = createdId;
+      const again = !!createdId;
       const id = (createdId ??= uuidv7());
-      if (!again)
+      if (!created)
         await createDrill(
           {
             ...fields,
@@ -106,38 +111,38 @@
           id,
           true,
         );
+      created = true;
+      if (!open) return;
       const list = await drafts.save('drill', id);
       if (list) await applyList('drill', id, list);
-      // Details changed since an attempt that got as far as creating it, and sharing.
+      // The details may have changed since an attempt that got as far as creating it. And sharing.
       const patch = { ...(again ? fields : {}), ...(visibility === 'team' ? { visibility } : {}) };
       if (Object.keys(patch).length) await patchDrill(id, patch, 'Drill');
       toasts.success('Drill saved');
+      createdId = null;
+      if (!open) return;
       open = false;
       await goto(`/drills/${id}`);
     } catch (err) {
       if ((err as Error).name === 'AbortError') error = 'Upload cancelled.';
       else if (err instanceof ApiError) error = err.message;
       else error = (err as Error).message || 'Something went wrong. Try again.';
-      await dropEmpty();
+      if (createdId && drafts.latest) await applyList('drill', createdId, drafts.latest);
     } finally {
       saving = false;
+      if (!open) await dropEmpty();
     }
   }
 
-  /** Closing mid-way, or nothing uploaded: don't leave an empty drill behind. */
-  async function closed() {
+  /** Closed with nothing uploaded: don't leave an empty drill behind. */
+  function closed() {
     drafts.cancelAll();
-    await dropEmpty();
+    if (!saving) void dropEmpty(); // otherwise once that has stopped
   }
   async function dropEmpty() {
     const id = createdId;
-    const row = id ? app.snap?.rows.drills[id] : undefined;
-    if (!id || row?.media?.length) return;
     createdId = null;
-    try {
-      await api(teamPath(`/drills/${id}`), { method: 'DELETE' });
-    } catch {}
-    if (row) await app.putRow(app.teamId!, 'drills', id, { ...row, deletedAt: Date.now() });
+    if (id) await discardEmpty('drill', id);
   }
 </script>
 
@@ -146,7 +151,6 @@
   title="Upload a drill"
   description="Photos of a whiteboard, a scanned drill card or a screenshot. Up to {MEDIA_PER_DRILL} pictures."
   size="lg"
-  onclose={closed}
 >
   <form class="stack" onsubmit={save} novalidate>
     {#if app.demo}

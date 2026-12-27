@@ -72,6 +72,23 @@ export async function applyList(owner: MediaOwner, ownerId: string, list: MediaR
   await app.putRow(teamId, entity, ownerId, { ...row, media: list, updatedAt: Date.now() });
 }
 
+/**
+ * Take back a play or drill that an upload sheet made, if none of its pictures got there. Queued,
+ * so it's done even when the signal is gone. The server may never have had it, which is fine.
+ */
+export async function discardEmpty(owner: MediaOwner, id: string) {
+  const entity = owner === 'play' ? 'plays' : 'drills';
+  const row = app.snap?.rows[entity][id];
+  if (row?.media?.length) return;
+  await app.mutate({
+    method: 'DELETE',
+    path: teamPath(`/${entity}/${id}`),
+    label: owner === 'play' ? 'Play' : 'Drill',
+    quiet: true,
+    optimistic: row ? [{ op: 'delete', entity, key: id }] : [],
+  });
+}
+
 /** The image bytes (from the HTTP or service-worker cache when possible), for sharing. */
 export async function imageBlob(m: Pick<MediaRef, 'id' | 'v'>): Promise<Blob> {
   const r = await fetch(mediaSrc(m), { credentials: 'same-origin' });

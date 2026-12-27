@@ -67,8 +67,16 @@ export class MatchSync {
     }
   }
 
-  /** Merge the server log; re-queue local-only events that never made it into the outbox. */
-  async refresh(): Promise<boolean> {
+  /**
+   * Merge the server log; re-queue local-only events that never made it into the outbox. `merged`
+   * is called as soon as the server's entries are in, before the slower part.
+   */
+  async refresh(merged?: () => void): Promise<boolean> {
+    // What was here and waiting when we asked. The queue may send it meanwhile, too late for this
+    // answer: that isn't missing, and mustn't go twice. Anything newer is for the next refresh.
+    const had = new Set(this.events.map((e) => e.id));
+    const pendingIds = () => this.deps.pendingIds(this.eventId).catch(() => new Set<string>());
+    const before = pendingIds();
     let server: MatchEvent[];
     try {
       server = await this.deps.fetchServer(this.eventId);
@@ -78,9 +86,12 @@ export class MatchSync {
     this.serverSeen = true;
     const there = new Set(server.map((e) => e.id));
     this.set(mergeLogs(server.map(confirmed), this.events));
+    merged?.();
     this.persist();
-    const pending = await this.deps.pendingIds(this.eventId).catch(() => new Set<string>());
-    const missing = this.events.filter((e) => !there.has(e.id) && !pending.has(e.id));
+    const queued = [await before, await pendingIds()];
+    const missing = this.events.filter(
+      ({ id }) => had.has(id) && !there.has(id) && !queued.some((q) => q.has(id)),
+    );
     for (let i = 0; i < missing.length; i += 500) await this.queue(missing.slice(i, i + 500));
     return true;
   }

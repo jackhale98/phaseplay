@@ -52,6 +52,7 @@
       if (list) toasts.success('Photos saved');
       open = false;
     } catch (err) {
+      if (drafts.latest) await applyList('drill', drill.id, drafts.latest);
       if ((err as Error).name === 'AbortError') error = 'Upload cancelled.';
       else if (err instanceof ApiError) error = err.message;
       else error = (err as Error).message || 'Something went wrong. Try again.';
