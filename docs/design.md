@@ -87,7 +87,7 @@ The brand kit lives in `brand/` (see `brand/README.md`); `scripts/brand/build.py
 
 - **Optimistic writes** come with an undo toast. Sync status is a small dot (synced, pending or offline) with an `aria-live` announcement on change.
 - **Haptics:** `navigator.vibrate` where supported (Android) on RSVP, sub and sin-bin end. iOS just gets the visual.
-- **Transitions:** View Transitions API for route changes where supported, falling back to crossfades. Reduced motion switches to instant swaps.
+- **Transitions:** View Transitions API for route changes where supported, falling back to crossfades. Reduced motion switches to instant swaps. A transition that hasn't started after 300 ms is skipped: the page changes anyway.
 - **Sync, not refresh:** data syncs on focus, so there's no pull-to-refresh.
 - **Empty states** have one clear action, e.g. "Add your first training".
 - **Copy** is friendly and rugby-literate, but short. Use "Who's in for Saturday?", never "Availability management".

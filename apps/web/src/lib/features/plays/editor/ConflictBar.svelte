@@ -1,15 +1,16 @@
 <!-- Non-blocking choice after a sync conflict (docs/diagrams.md §Editing model). -->
 <script lang="ts">
-  type Props = { onmine: () => void; ontheirs: () => void; oncopy: () => void };
-  let { onmine, ontheirs, oncopy }: Props = $props();
+  /** `busy`: a choice has been made and is being settled on this device. */
+  type Props = { busy?: boolean; onmine: () => void; ontheirs: () => void; oncopy: () => void };
+  let { busy = false, onmine, ontheirs, oncopy }: Props = $props();
 </script>
 
 <div class="conflict" role="status" aria-live="polite">
   <p><strong>Someone else saved changes too.</strong> Pick which version to keep.</p>
   <div class="acts">
-    <button onclick={onmine}>Keep mine</button>
-    <button onclick={ontheirs}>Take theirs</button>
-    <button onclick={oncopy}>Save as copy</button>
+    <button disabled={busy} onclick={onmine}>Keep mine</button>
+    <button disabled={busy} onclick={ontheirs}>Take theirs</button>
+    <button disabled={busy} onclick={oncopy}>Save as copy</button>
   </div>
 </div>
 

@@ -8,6 +8,7 @@
   import { app } from '#lib/data/app.svelte';
   import { within } from '#lib/data/idb';
   import { sameJson } from '#lib/data/same';
+  import { toasts } from '#lib/stores/toast.svelte';
   import { activeMembers } from '#lib/data/selectors';
   import EmptyState from '#lib/components/EmptyState.svelte';
   import Button from '#lib/components/Button.svelte';
@@ -35,6 +36,7 @@
   let current: Play | null = null;
   let editor: ReturnType<typeof Editor> | undefined = $state();
   let conflict = $state.raw<DrillFull | null>(null);
+  let settling = $state(false);
   let details = $state(false);
 
   const row = $derived(s?.rows.drills[id] ?? server);
@@ -77,6 +79,13 @@
     },
   });
 
+  /** Nothing drawn yet: an empty area of the drill's size. */
+  function blank(d: DrillFull): Play {
+    const p = newPlay({ id, title: d.title, mode: 'drill', format: 'any' });
+    p.background = { kind: 'grass', w: d.area.w, h: d.area.h };
+    return p;
+  }
+
   onMount(() => {
     if (app.role && !app.can('drills.manage')) {
       void goto(`/drills/${id}`, { replace: true });
@@ -103,10 +112,7 @@
       );
       if (!opened.draft) data = null;
       data ??= server?.diagram ?? null;
-      if (!data && server) {
-        data = newPlay({ id, title: server.title, mode: 'drill', format: 'any' });
-        data.background = { kind: 'grass', w: server.area.w, h: server.area.h };
-      }
+      if (!data && server) data = blank(server);
       if (!data) {
         status = 'missing';
         return;
@@ -164,16 +170,23 @@
   }
   async function takeTheirs() {
     const c = conflict;
-    if (!c?.diagram) return void (conflict = null);
+    if (!c) return;
+    let theirs: Play;
     try {
-      const theirs = migratePlay(c.diagram);
-      editor?.replace(theirs);
-      current = theirs;
-      server = c;
-      rememberDrill(c);
-      // Settled on this device before the question goes: left any sooner, it would ask again.
-      await within(autosave.takeTheirs(c.version));
-    } catch {}
+      theirs = c.diagram ? migratePlay(c.diagram) : blank(c);
+    } catch {
+      // Still to be settled, so nothing is sent meanwhile: the other two choices work.
+      toasts.error("Their version can't be opened here. Keep yours, or save it as a copy.");
+      return;
+    }
+    settling = true;
+    editor?.replace(theirs);
+    current = theirs;
+    server = c;
+    rememberDrill(c);
+    // Settled on this device before the question goes: left any sooner, it would ask again.
+    await within(autosave.takeTheirs(c.version)).catch(() => {});
+    settling = false;
     if (conflict === c) conflict = null;
   }
   async function saveCopy() {
@@ -214,7 +227,12 @@
       diagram={diagramNow}
       onsave={saveDetails}
     />{/if}
-  {#if conflict}<ConflictBar onmine={keepMine} ontheirs={takeTheirs} oncopy={saveCopy} />{/if}
+  {#if conflict}<ConflictBar
+      busy={settling}
+      onmine={keepMine}
+      ontheirs={takeTheirs}
+      oncopy={saveCopy}
+    />{/if}
 {:else if status === 'missing'}
   <div class="page">
     <EmptyState

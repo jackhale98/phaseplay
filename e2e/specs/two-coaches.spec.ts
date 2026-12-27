@@ -112,6 +112,62 @@ test('"Take theirs" in the designer sticks', async ({ page, team }) => {
   expect(await at(team, p.id)).toEqual(THEIRS);
 });
 
+test('"Take theirs" on a drill nobody else has drawn lets the next drawing save', async ({
+  page,
+  team,
+}) => {
+  const id = uuid();
+  const url = `/teams/${team.teamId}/drills/${id}`;
+  await team.post(`/teams/${team.teamId}/drills`, {
+    id,
+    title: 'Corner ball',
+    category: 'handling',
+    contactLevel: 'none',
+    intensity: 2,
+    playersMin: 4,
+    playersMax: 12,
+    area: { w: 20, h: 20 },
+    equipment: {},
+    defaultDurationMin: 10,
+    description: '',
+    coachingPoints: [],
+    setup: '',
+    variations: [],
+    diagram: null,
+    visibility: 'coaches',
+    parentId: null,
+  });
+  const players = page.locator('[data-token^="pA"]');
+  const addPlayers = async (n: number) => {
+    await page.getByRole('button', { name: 'Add players' }).click();
+    const add = page.getByRole('dialog', { name: 'Add players' });
+    await add.getByLabel('How many').fill(String(n));
+    await add.getByRole('button', { name: `Add ${n}` }).click();
+    await expect(players).toHaveCount(n);
+  };
+  await openTeam(page, team.teamId, `/drills/${id}/edit`);
+  await expect(page.getByRole('button', { name: 'Add players' })).toBeVisible();
+  // The other coach only changes the details; this one draws.
+  await team.post(url, { title: 'Corner ball 4v2' }, 'PATCH');
+  await resync(page);
+  await addPlayers(4);
+  await page.getByRole('button', { name: 'Take theirs' }).click({ timeout: 10_000 });
+  await expect(conflictBar(page)).toHaveCount(0);
+  await expect(players).toHaveCount(0);
+  await addPlayers(3);
+  await expect
+    .poll(
+      async () => {
+        const d = (await team.post(url, undefined, 'GET')).drill;
+        const drawn = d.diagram?.entities.filter((e: { id: string }) => e.id.startsWith('pA'));
+        return `${d.title}: ${drawn?.length ?? 0}`;
+      },
+      { timeout: 10_000 },
+    )
+    .toBe('Corner ball 4v2: 3');
+  await expect(conflictBar(page)).toHaveCount(0);
+});
+
 test('editing an event keeps what someone else changed meanwhile', async ({ page, team, axe }) => {
   const id = uuid();
   const startsAt = (Math.floor(Date.now() / DAY) + 7) * DAY + 18 * 3600e3;

@@ -16,6 +16,18 @@ test('signed-in owner lands on Home for a new team', async ({ page, team, axe })
   await axe(page);
 });
 
+test('a page change goes ahead when its animation never starts', async ({ page, team }) => {
+  await page.addInitScript(() => {
+    (document as unknown as { startViewTransition: () => object }).startViewTransition = () => ({});
+  });
+  await openTeam(page, team.teamId, '/home');
+  const home = page.getByRole('heading', { name: 'Nothing scheduled yet' });
+  await expect(home).toBeVisible();
+  await page.getByRole('link', { name: 'Schedule', exact: true }).first().click();
+  await expect(page).toHaveURL(/\/schedule/);
+  await expect(page.getByRole('heading', { name: 'Schedule', level: 1 })).toBeVisible();
+});
+
 test('RSVP from Home is one tap and survives a reload', async ({ page, team }) => {
   const id = crypto.randomUUID();
   await team.post(`/teams/${team.teamId}/events`, {

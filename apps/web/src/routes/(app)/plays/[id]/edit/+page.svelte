@@ -7,6 +7,7 @@
   import { app } from '#lib/data/app.svelte';
   import { within } from '#lib/data/idb';
   import { sameJson } from '#lib/data/same';
+  import { toasts } from '#lib/stores/toast.svelte';
   import { activeMembers } from '#lib/data/selectors';
   import EmptyState from '#lib/components/EmptyState.svelte';
   import Button from '#lib/components/Button.svelte';
@@ -33,6 +34,7 @@
   let current: Play | null = null;
   let editor: ReturnType<typeof Editor> | undefined = $state();
   let conflict = $state.raw<PlayFull | null>(null);
+  let settling = $state(false);
   let details = $state(false);
 
   const row = $derived(s?.rows.plays[id]);
@@ -149,17 +151,22 @@
   async function takeTheirs() {
     const c = conflict;
     if (!c) return;
+    let theirs: Play;
     try {
-      const theirs = migratePlay(c.data);
-      editor?.replace(theirs);
-      current = theirs;
-      server = c;
-      rememberPlay(c);
-      // Settled on this device before the question goes: left any sooner, it would ask again.
-      await within(autosave.takeTheirs(c.version));
+      theirs = migratePlay(c.data);
     } catch {
-      /* keep mine if theirs can't be read */
+      // Still to be settled, so nothing is sent meanwhile: the other two choices work.
+      toasts.error("Their version can't be opened here. Keep yours, or save it as a copy.");
+      return;
     }
+    settling = true;
+    editor?.replace(theirs);
+    current = theirs;
+    server = c;
+    rememberPlay(c);
+    // Settled on this device before the question goes: left any sooner, it would ask again.
+    await within(autosave.takeTheirs(c.version)).catch(() => {});
+    settling = false;
     if (conflict === c) conflict = null;
   }
   async function saveCopy() {
@@ -194,7 +201,12 @@
     onclose={close}
   />
   {#if meta}<MetaSheet bind:open={details} value={meta} onsave={saveMeta} />{/if}
-  {#if conflict}<ConflictBar onmine={keepMine} ontheirs={takeTheirs} oncopy={saveCopy} />{/if}
+  {#if conflict}<ConflictBar
+      busy={settling}
+      onmine={keepMine}
+      ontheirs={takeTheirs}
+      oncopy={saveCopy}
+    />{/if}
 {:else if status === 'missing'}
   <div class="page">
     <EmptyState
