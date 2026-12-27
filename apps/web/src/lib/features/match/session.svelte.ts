@@ -15,8 +15,8 @@ import {
 import { api } from '#lib/api';
 import { app } from '#lib/data/app.svelte';
 import { teamPath } from '#lib/data/actions';
-import { db } from '#lib/data/idb';
-import { createEvent, lastUndoable, toInput } from './log';
+import { db, reopenDb, within } from '#lib/data/idb';
+import { createEvent, lastUndoable, mergeLogs, toInput } from './log';
 import { MatchSync, type MatchSyncDeps } from './sync';
 
 const matchPath = (eventId: string) => teamPath(`/events/${eventId}/match`);
@@ -39,17 +39,34 @@ function teamReady(): Promise<void> {
 
 export const browserDeps: MatchSyncDeps = {
   async loadLocal(eventId) {
-    return (await (await db()).get('match', eventId))?.events ?? [];
+    return (await within(db().then((d) => d.get('match', eventId))))?.events ?? [];
   },
   async saveLocal(eventId, events) {
-    await (await db()).put('match', { eventId, events: [...events] });
+    // Added to what's stored, in one step: another tab may have recorded something meanwhile.
+    const write = async () => {
+      const tx = (await db()).transaction('match', 'readwrite');
+      const stored = (await tx.store.get(eventId))?.events ?? [];
+      await Promise.all([tx.store.put({ eventId, events: mergeLogs(events, stored) }), tx.done]);
+    };
+    try {
+      await within(write());
+    } catch {
+      reopenDb();
+      await within(write());
+    }
   },
   async fetchServer(eventId) {
     await teamReady();
     return (await api<MatchEventsResponse>(matchPath(eventId))).events;
   },
-  async enqueue(eventId, events) {
+  async enqueue(eventId, events, onSent) {
+    const id = crypto.randomUUID();
+    void app.outcome(id).then((o) => {
+      if (o === 'sent') onSent();
+    });
     await app.mutate({
+      id,
+      keep: true,
       method: 'POST',
       path: matchPath(eventId),
       body: { events: events.map(toInput) },
@@ -60,7 +77,7 @@ export const browserDeps: MatchSyncDeps = {
     const path = matchPath(eventId);
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- plain return value
     const out = new Set<string>();
-    for (const e of await (await db()).getAll('outbox')) {
+    for (const e of await within(db().then((d) => d.getAll('outbox')))) {
       if (e.method !== 'POST' || e.path !== path) continue;
       for (const x of (e.body as { events?: { id: string }[] } | undefined)?.events ?? [])
         out.add(x.id);
@@ -72,6 +89,21 @@ export const browserDeps: MatchSyncDeps = {
 /** How long starting a period waits for the server's log: after opening, and after the tap. */
 const OPEN_WAIT_MS = 5000;
 export const TAP_WAIT_MS = 2000;
+/** Entries the server still lacks are checked and queued again: first after this, then less often. */
+const RESEND_FIRST_MS = 10_000;
+const RESEND_MAX_MS = 5 * 60e3;
+
+let asked = false;
+/** Ask the browser not to clear this site's storage when space runs low: a match may be in it. */
+async function keepStorage() {
+  if (asked) return;
+  asked = true;
+  try {
+    if (!(await navigator.storage.persisted())) await navigator.storage.persist();
+  } catch {
+    /* not supported: the log is still sent as it's recorded */
+  }
+}
 
 export class MatchSession {
   events = $state.raw<MatchEvent[]>([]);
@@ -81,6 +113,16 @@ export class MatchSession {
   settled = $state(false);
   /** False while finding out whether another device has already started this period. */
   canStart = $state(false);
+  /** Entries the server doesn't have yet. */
+  unsent = $state(0);
+  /** They have been waiting for a while: something is wrong, not just slow. */
+  stuck = $state(false);
+  /** The server's log has been merged since this was opened. */
+  serverSeen = $state(false);
+  /** False when the device couldn't store the log, so closing the app could lose it. */
+  savedHere = $state(true);
+  private resendMs = RESEND_FIRST_MS;
+  private resendAt = 0;
   private sync: MatchSync;
   private refreshing: Promise<boolean> | null = null;
   private checks = 0;
@@ -91,7 +133,15 @@ export class MatchSession {
     private cfg: () => MatchConfig,
     deps: MatchSyncDeps = browserDeps,
   ) {
-    this.sync = new MatchSync(eventId, deps, (evs) => (this.events = evs));
+    this.sync = new MatchSync(eventId, deps, (evs) => {
+      this.events = evs;
+      this.savedHere = this.sync.savedHere;
+      this.serverSeen = this.sync.serverSeen;
+      this.unsent = this.sync.unsent;
+      if (this.unsent) return;
+      this.stuck = false;
+      this.resendMs = RESEND_FIRST_MS;
+    });
   }
 
   async open() {
@@ -122,14 +172,26 @@ export class MatchSession {
     return this.sync.refresh();
   }
 
-  get serverSeen() {
-    return this.sync.serverSeen;
-  }
-
   start(everyMs = 250) {
     this.stop();
     this.now = Date.now();
-    this.timer = setInterval(() => (this.now = Date.now()), everyMs);
+    this.timer = setInterval(() => {
+      this.now = Date.now();
+      this.resend();
+    }, everyMs);
+  }
+
+  /**
+   * The queue drops what the server refuses, and could itself have failed. While anything is
+   * missing from the server, look again and queue it again, until it's there.
+   */
+  private resend() {
+    if (!this.loaded || !this.unsent || !app.online || app.demo) return;
+    if (this.now < this.resendAt) return;
+    this.stuck = this.resendMs > RESEND_FIRST_MS;
+    this.resendAt = this.now + this.resendMs;
+    this.resendMs = Math.min(RESEND_MAX_MS, this.resendMs * 2);
+    if (this.stuck) void this.sync.refresh();
   }
 
   stop() {
@@ -145,8 +207,13 @@ export class MatchSession {
   /** Record a tap. `gameMs` defaults to the game clock at this instant, `wallAt` to now. */
   async record(payload: MatchPayload, gameMs?: number, wallAt?: number): Promise<MatchEvent> {
     const now = Date.now();
+    // Sheets pass component state (a penalty's zone is a $state proxy), which IndexedDB can't store:
+    // one such entry stopped the whole log being saved on the device from then on.
+    payload = $state.snapshot(payload) as MatchPayload;
     const e = createEvent(this.events, payload, gameMs ?? this.gameNow(now), wallAt ?? now);
     this.now = now;
+    if (!this.unsent) this.resendAt = 0;
+    void keepStorage();
     await this.sync.append(e);
     return e;
   }

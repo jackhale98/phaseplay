@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import { test, expect, openTeam, uuid, type TeamFixture } from '../fixtures';
 
@@ -248,6 +249,8 @@ test('a first half that runs over keeps sin bins and halves straight', async ({ 
   await expect(timer(page)).toHaveText('44:00');
   await page.getByRole('button', { name: 'Half time' }).click();
 
+  await expect(page.getByRole('button', { name: 'Start 2nd half' })).toBeVisible();
+
   // Five minutes served before the break: five left, through half time and at the restart.
   const bin = page.getByRole('list', { name: 'Sin bin' });
   await expect(bin).toContainText('05:00');
@@ -450,6 +453,306 @@ test('undo last and edit an entry (recorder is accessible)', async ({ page, team
   await edit.getByLabel('Game time').fill('12:30');
   await edit.getByRole('button', { name: 'Save changes' }).click();
   await expect(page.getByRole('button', { name: 'Edit Penalty to Harlow at 12:30' })).toBeVisible();
+});
+
+test('penalty positions, whose ball it was and drop-outs reach the report, which can be saved', async ({
+  page,
+  team,
+  axe,
+}) => {
+  const { eventId } = await setup(team);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await openRecorder(page, team, eventId);
+  await page.getByRole('button', { name: 'Kick off' }).click();
+  for (const outcome of ['22 drop-out', 'Goal-line drop-out']) {
+    await action(page, 'Penalty').click();
+    const pen = page.getByRole('dialog', { name: 'Penalty' });
+    await pen.getByRole('button', { name: outcome }).click();
+    await pen.getByRole('button', { name: 'Their 22, middle' }).click();
+    await pen.getByRole('button', { name: 'Save penalty' }).click();
+    await expect(page.getByText(`Their 22, middle · ${outcome}`, { exact: true })).toBeVisible();
+  }
+  // Naming the player afterwards isn't correcting the time: it keeps its time of day (below).
+  await page
+    .getByRole('button', { name: /^Edit Penalty to Harlow/ })
+    .last()
+    .click();
+  const fix = page.getByRole('dialog', { name: /^Edit Penalty/ });
+  await fix.getByRole('button', { name: /^Ned Test/ }).click();
+  await fix.getByRole('button', { name: 'Save changes' }).click();
+  await expect(fix).toBeHidden();
+  await action(page, 'Tallies').click();
+  const tallies = page.getByRole('dialog', { name: 'Tallies' });
+  await expect(tallies.getByText('Restarts')).toHaveCount(0);
+  await tallies.getByRole('button', { name: /^Lineout won, our throw/ }).click();
+  await tallies.getByRole('button', { name: /^Lineout won, their throw/ }).click();
+  await tallies.getByRole('button', { name: /^Lineout lost, their throw/ }).click();
+  await tallies.getByRole('button', { name: /^Scrum lost, our put-in/ }).click();
+  await expect(
+    tallies.getByRole('button', { name: 'Lineout won, their throw, 1 so far' }),
+  ).toBeVisible();
+  await axe(page);
+  await expect(page.getByText('All synced')).toBeAttached();
+
+  // The copy on the device has everything too, not only the server's.
+  const kept = await page.evaluate(
+    (id) =>
+      new Promise<number>((resolve, reject) => {
+        const open = indexedDB.open('phaseplay');
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const get = open.result.transaction('match').objectStore('match').get(id);
+          get.onsuccess = () => resolve(get.result?.events.length ?? 0);
+          get.onerror = () => reject(get.error);
+        };
+      }),
+    eventId,
+  );
+  expect(kept).toBe(8);
+
+  await openTeam(page, team.teamId, `/events/${eventId}/match/summary`);
+  const where = page.getByRole('region', { name: 'Where the penalties were' });
+  await expect(where.getByRole('img', { name: /^2 penalties plotted/ })).toBeVisible();
+  // Same zone, but both can be seen.
+  const xs = await where
+    .locator('svg.dots rect')
+    .evaluateAll((r) => r.map((x) => x.getAttribute('x')));
+  expect(new Set(xs).size).toBe(2);
+  const set = page.getByRole('region', { name: 'Set piece and tallies' });
+  await expect(set.getByRole('row', { name: 'Lineouts, our throw 1 0 100%' })).toBeVisible();
+  await expect(set.getByRole('row', { name: 'Lineouts, their throw 1 1 50%' })).toBeVisible();
+  await expect(set.getByText('Restarts')).toHaveCount(0);
+  await axe(page);
+
+  // Phones offer the share sheet; without one (here) it downloads.
+  await page.evaluate(() => Object.defineProperty(navigator, 'canShare', { value: undefined }));
+  const [pdf] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Full report (PDF)' }).click(),
+  ]);
+  expect(pdf.suggestedFilename()).toMatch(/^TRFC-v-Harlow-\d{4}-\d\d-\d\d-match-report\.pdf$/);
+  expect((await readFile(await pdf.path())).subarray(0, 5).toString()).toBe('%PDF-');
+  const [csv] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Match log and times (CSV)' }).click(),
+  ]);
+  const text = await readFile(await csv.path(), 'utf8');
+  expect(text).toContain('Half,Game clock,Time of day,What,Details,Score');
+  expect(text).toMatch(
+    /1st half,00:\d\d,.+,Penalty to Harlow,"Ned Test · Their 22, middle · 22 drop-out",/,
+  );
+});
+
+test('a double tap records one thing, and never the next one', async ({ page, team }) => {
+  const { eventId } = await setup(team);
+  await openRecorder(page, team, eventId);
+  const log = page.getByRole('region', { name: 'Match log' }).getByRole('listitem');
+  await page.getByRole('button', { name: 'Kick off' }).dblclick();
+  await expect(page.getByText('Running', { exact: true })).toBeVisible();
+  await expect(log).toHaveCount(1);
+  await action(page, 'Penalty').click();
+  await page
+    .getByRole('dialog', { name: 'Penalty' })
+    .getByRole('button', { name: 'Save penalty' })
+    .dblclick();
+  await page.keyboard.press('Escape');
+  await expect(log).toHaveCount(2);
+  await page.getByRole('button', { name: 'Half time' }).dblclick();
+  await expect(page.getByRole('button', { name: 'Start 2nd half' })).toBeVisible();
+  await expect(log).toHaveCount(3);
+  await page.waitForTimeout(700);
+  await expect(log).toHaveCount(3);
+});
+
+test('a forgotten full time asks when it really ended, and is said until then', async ({
+  page,
+  team,
+}) => {
+  const { eventId } = await setup(team);
+  await page.clock.install();
+  await openRecorder(page, team, eventId);
+  await page.getByRole('button', { name: 'Kick off' }).click();
+  await page.clock.fastForward('40:00');
+  await page.getByRole('button', { name: 'Half time' }).click();
+  await page.clock.runFor(1000);
+  await page.goto(`/events/${eventId}/match/summary`);
+  await expect(page.getByRole('region', { name: 'Final score' })).toContainText('Half time');
+  await expect(page.getByRole('region', { name: 'Final score' })).not.toContainText(
+    /Win|Loss|Draw/,
+  );
+  await page.goto(`/events/${eventId}/match`);
+  await page.getByRole('button', { name: 'Start 2nd half' }).click();
+  await page.clock.fastForward('30:00');
+  await action(page, 'Penalty').click();
+  await page
+    .getByRole('dialog', { name: 'Penalty' })
+    .getByRole('button', { name: 'Save penalty' })
+    .click();
+  await page.clock.fastForward('05:00:00');
+
+  await page.goto(`/events/${eventId}/match/summary`);
+  await expect(page.getByText('Full time not recorded')).toBeVisible();
+  await expect(page.getByText("Full time wasn't tapped")).toBeVisible();
+  await expect(
+    page.getByRole('region', { name: 'Minutes played' }).getByText("70'").first(),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('region', { name: 'Minutes played' }).getByText(/\d{3,}'/),
+  ).toHaveCount(0);
+
+  await page.goto(`/events/${eventId}/match`);
+  await page.getByRole('button', { name: 'Full time' }).click();
+  const fix = page.getByRole('dialog', { name: /Edit full time/i });
+  await expect(fix).toContainText('Set the time it really ended');
+  await fix.getByLabel('Game time').fill('81:30');
+  await fix.getByRole('button', { name: 'Save changes' }).click();
+  await page.goto(`/events/${eventId}/match/summary`);
+  await expect(page.getByRole('region', { name: 'Final score' })).toContainText('Full time');
+  await expect(
+    page.getByRole('region', { name: 'Minutes played' }).getByText("82'").first(),
+  ).toBeVisible();
+});
+
+test('a phone that will not share the file can still save it', async ({ page, team }) => {
+  const { eventId } = await setup(team);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'canShare', { value: () => true });
+    Object.defineProperty(navigator, 'share', {
+      value: () => Promise.reject(new DOMException('No', 'NotAllowedError')),
+    });
+    const real = window.matchMedia.bind(window);
+    window.matchMedia = (q) => (q === '(pointer: coarse)' ? real('all') : real(q));
+  });
+  await openRecorder(page, team, eventId);
+  await page.getByRole('button', { name: 'Kick off' }).click();
+  await expect(page.getByText('Running', { exact: true })).toBeVisible();
+  await page.goto(`/events/${eventId}/match/summary`);
+  await page.getByRole('button', { name: 'Match log and times (CSV)' }).click();
+  const ready = page.getByRole('dialog', { name: 'Match report' });
+  for (const name of ['Share', 'Save to this device']) {
+    const file = page.waitForEvent('download');
+    await ready.getByRole('button', { name, exact: true }).click();
+    expect((await file).suggestedFilename()).toMatch(/match-log\.csv$/);
+  }
+});
+
+test.describe('when saving goes wrong', () => {
+  test.use({ serviceWorkers: 'block' });
+
+  test('a server that refuses or fails is retried, and never called synced', async ({
+    page,
+    team,
+  }) => {
+    const { eventId } = await setup(team);
+    const path = `/teams/${team.teamId}/events/${eventId}/match`;
+    let answer: number | null = 400;
+    await page.route(`**${path}`, (r) =>
+      answer && r.request().method() === 'POST'
+        ? r.fulfill({ status: answer, json: { error: { code: 'internal', message: 'No' } } })
+        : r.fallback(),
+    );
+    await page.clock.install();
+    await openRecorder(page, team, eventId);
+    await page.getByRole('button', { name: 'Kick off' }).click();
+    await expect(page.getByText(/^Match log didn't save/)).toBeVisible();
+    await expect(page.getByText('Saving 1…')).toBeVisible();
+    await page.clock.runFor(12_000);
+    await expect(page.getByText('1 not sent yet. Saved here, still trying')).toBeVisible();
+
+    answer = 503;
+    await page.clock.runFor(25_000);
+    await page.getByRole('button', { name: 'Half time' }).click();
+    await page.getByRole('button', { name: 'Start 2nd half' }).click();
+    await page.getByRole('button', { name: 'Full time' }).click();
+    await expect(page.getByText('4 entries only on this device.')).toBeVisible();
+    await expect(page.getByText('All synced')).toHaveCount(0);
+
+    answer = null;
+    for (let i = 0; i < 8 && !(await page.getByText('All synced').isVisible()); i++)
+      await page.clock.runFor(60_000);
+    await expect(page.getByText('All synced')).toBeVisible();
+    await expect(page.getByText(/only on this device/)).toHaveCount(0);
+    const log = await team.post(path, undefined, 'GET');
+    expect((log as { events: unknown[] }).events).toHaveLength(4);
+  });
+
+  test('a device that can not store the log says so, and still sends it', async ({
+    page,
+    team,
+  }) => {
+    const { eventId } = await setup(team);
+    await page.addInitScript(() => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (...a: Parameters<typeof put>) {
+        if (this.name === 'match') throw new DOMException('Full', 'QuotaExceededError');
+        return put.apply(this, a);
+      };
+    });
+    await openTeam(page, team.teamId, `/events/${eventId}/match`);
+    await page.getByRole('button', { name: 'Kick off' }).click();
+    await expect(page.getByText('Not saved on this device. Keep the app open')).toBeVisible();
+    await expect
+      .poll(async () => {
+        const log = await team.post(
+          `/teams/${team.teamId}/events/${eventId}/match`,
+          undefined,
+          'GET',
+        );
+        return (log as { events: unknown[] }).events.length;
+      })
+      .toBe(1);
+  });
+
+  test('what was sent still counts as sent when the server can not be reached', async ({
+    page,
+    team,
+  }) => {
+    const { eventId } = await setup(team);
+    await openRecorder(page, team, eventId);
+    await page.getByRole('button', { name: 'Kick off' }).click();
+    await page.getByRole('button', { name: 'Half time' }).click();
+    await expect(page.getByText('All synced')).toBeVisible();
+    await page.route(`**/events/${eventId}/match`, (r) =>
+      r.request().resourceType() === 'fetch' ? r.abort() : r.fallback(),
+    );
+    await page.goto(`/events/${eventId}/match/summary`);
+    await expect(page.getByText('This is the copy on this device.')).toBeVisible();
+    await expect(page.getByText(/only on this device/)).toHaveCount(0);
+  });
+
+  test('two tabs on one phone, offline, keep what both recorded', async ({
+    page,
+    context,
+    team,
+  }) => {
+    const { eventId } = await setup(team);
+    const other = await context.newPage();
+    await openRecorder(page, team, eventId);
+    await page.getByRole('button', { name: 'Kick off' }).click();
+    await expect(page.getByText('All synced')).toBeVisible();
+    await openRecorder(other, team, eventId);
+    await expect(other.getByText('Running', { exact: true })).toBeVisible();
+    await context.setOffline(true);
+    for (const p of [page, other, page]) {
+      await action(p, 'Tallies').click();
+      const t = p.getByRole('dialog', { name: 'Tallies' });
+      await t.getByRole('button', { name: /^Scrum won, our put-in/ }).click();
+      await p.keyboard.press('Escape');
+      await expect(t).toBeHidden();
+    }
+    const kept = await page.evaluate(
+      (id) =>
+        new Promise<number>((resolve) => {
+          const open = indexedDB.open('phaseplay');
+          open.onsuccess = () => {
+            const get = open.result.transaction('match').objectStore('match').get(id);
+            get.onsuccess = () => resolve(get.result.events.length);
+          };
+        }),
+      eventId,
+    );
+    expect(kept).toBe(4);
+  });
 });
 
 test('summary shows the score, chart and minutes, and is accessible', async ({

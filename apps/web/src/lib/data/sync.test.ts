@@ -394,3 +394,87 @@ describe('drafts', () => {
     expect(await kv.get('own:events:e1')).toBeUndefined();
   });
 });
+
+describe('writes that must not be lost (the match log)', () => {
+  const log = (app: App, n: number) =>
+    app.mutate({
+      method: 'POST',
+      path: '/api/v1/teams/A/events/e1/match',
+      body: { n },
+      label: 'Match log',
+      keep: true,
+    });
+
+  it('stay queued however often the server fails, without holding up other changes', async () => {
+    let down = true;
+    handler = async (r) => {
+      if (r.method === 'GET') return answer('A', { events: [event('e1', 1)] });
+      if (r.method === 'PATCH') return { body: { event: event('e1', 2, { title: 'New' }) } };
+      return down
+        ? { status: 503, body: { error: { code: 'internal', message: 'Down' } } }
+        : { body: { ok: true } };
+    };
+    const app = await start();
+    await log(app, 1);
+    // Far more tries than anything else gets.
+    for (let i = 0; i < 12; i++) {
+      await vi.waitFor(async () => expect((await queue())[0]!.attempts).toBe(i + 1));
+      const [e] = await queue();
+      await (await db()).put('outbox', { ...e!, nextAt: 0 });
+      await app.flush();
+    }
+    expect(await queue()).toHaveLength(1);
+    await edit(app, { title: 'New' });
+    await vi.waitFor(async () => expect(await queue()).toHaveLength(1));
+    expect((await queue())[0]!.label).toBe('Match log');
+
+    down = false;
+    const [e] = await queue();
+    await (await db()).put('outbox', { ...e!, nextAt: 0 });
+    await app.flush();
+    await drained();
+  });
+
+  it('and the rest of the queue never hold each other up', async () => {
+    let logDown = true;
+    let teamDown = false;
+    const down: Answer = { status: 503, body: { error: { code: 'internal', message: 'Down' } } };
+    handler = async (r) => {
+      if (r.method === 'GET') return answer('A', { events: [event('e1', 1)] });
+      if (r.method === 'PATCH')
+        return teamDown ? down : { body: { event: event('e1', 2, { title: 'New' }) } };
+      return logDown ? down : { body: { ok: true } };
+    };
+    const app = await start();
+    for (let i = 0; i < 10; i++) await log(app, i);
+    await edit(app, { title: 'New' });
+    await vi.waitFor(async () =>
+      expect((await queue()).filter((e) => e.label === 'Event')).toHaveLength(0),
+    );
+    expect(await queue()).toHaveLength(10);
+    // The other way round: the edit can't land, the log can.
+    logDown = false;
+    teamDown = true;
+    const d = await db();
+    for (const e of await queue()) await d.put('outbox', { ...e, nextAt: 0 });
+    await edit(app, { title: 'Newer' });
+    await vi.waitFor(async () => {
+      const left = await queue();
+      expect(left.map((e) => e.label)).toEqual(['Event']);
+    });
+  });
+
+  it('say once that they were refused, however often they are tried again', async () => {
+    const errors = vi.spyOn(toasts, 'error');
+    handler = async (r) =>
+      r.method === 'GET'
+        ? answer('A')
+        : { status: 409, body: { error: { code: 'conflict', message: 'Confirm it first' } } };
+    const app = await start();
+    for (let i = 0; i < 5; i++) {
+      await log(app, i);
+      await drained();
+    }
+    expect(errors).toHaveBeenCalledTimes(1);
+  });
+});

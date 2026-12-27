@@ -11,6 +11,7 @@
   import { isFrontRower } from './lineup';
   import { openTemporarySubs } from './log';
   import type { RecCtx } from './ctx';
+  import { once } from './once';
 
   type Props = { open: boolean; at: number; ctx: RecCtx };
   let { open = $bindable(), at, ctx }: Props = $props();
@@ -44,7 +45,7 @@
     return w;
   });
 
-  async function save() {
+  const save = once(async () => {
     if (!off || !on) return;
     await ctx.session.record({ kind: 'sub', team: 'us', offId: off, onId: on, type }, at);
     buzz(20);
@@ -52,14 +53,14 @@
       `${memberName(ctx.snap, on)} on for ${memberName(ctx.snap, off)}${type === 'temporary' ? ', temporary' : ''}`,
     );
     open = false;
-  }
+  });
 
-  async function reverse(subId: string, back: string) {
+  const reverse = once(async (subId: string, back: string) => {
     await ctx.session.record({ kind: 'sub_return', subId });
     buzz(20);
     ctx.announce(`${memberName(ctx.snap, back)} back on`);
     open = false;
-  }
+  });
 </script>
 
 <Sheet

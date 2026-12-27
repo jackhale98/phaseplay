@@ -17,6 +17,11 @@ export async function shareOrDownload(
       if ((e as Error).name === 'NotAllowedError') return 'blocked';
     }
   }
+  download(blob, filename);
+  return 'downloaded';
+}
+
+export function download(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -25,7 +30,6 @@ export async function shareOrDownload(
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
-  return 'downloaded';
 }
 
 export async function copyImage(blob: Blob): Promise<boolean> {

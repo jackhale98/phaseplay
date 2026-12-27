@@ -20,6 +20,31 @@ export function cellOf(z: Zone | null | undefined): { c: number; r: number } | n
   return { c, r };
 }
 
+/**
+ * Zones are tapped as cells, so penalties in one cell share a spot: fan them out around it, or
+ * only the last would show.
+ */
+export function spread<T extends Zone>(dots: T[]): T[] {
+  const at = (d: Zone) => `${d.x.toFixed(3)},${d.y.toFixed(3)}`;
+  const groups = new Map<string, T[]>();
+  for (const d of dots) groups.set(at(d), [...(groups.get(at(d)) ?? []), d]);
+  return dots.map((d) => {
+    const g = groups.get(at(d))!;
+    if (g.length === 1) return d;
+    const cols = Math.ceil(Math.sqrt(g.length));
+    const rows = Math.ceil(g.length / cols);
+    const i = g.indexOf(d);
+    const inRow = Math.min(cols, g.length - Math.floor(i / cols) * cols);
+    const dx = Math.min(0.055, 0.2 / cols);
+    const dy = Math.min(0.095, 0.3 / rows);
+    return {
+      ...d,
+      x: d.x + ((i % cols) - (inRow - 1) / 2) * dx,
+      y: d.y + (Math.floor(i / cols) - (rows - 1) / 2) * dy,
+    };
+  });
+}
+
 export function zoneName(z: Zone | null | undefined): string {
   const k = cellOf(z);
   return k ? `${ZONE_COLS[k.c]!.name}, ${ZONE_ROWS[k.r]!.name}` : 'No zone';

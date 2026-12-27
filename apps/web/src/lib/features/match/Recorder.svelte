@@ -54,6 +54,8 @@
   import EditSheet from './EditSheet.svelte';
   import SetupSheet from './SetupSheet.svelte';
   import Timeline from './Timeline.svelte';
+  import Unsent from './Unsent.svelte';
+  import { once } from './once';
 
   let { eventId }: { eventId: string } = $props();
 
@@ -90,6 +92,8 @@
           ? 'break'
           : 'ended',
   );
+  /** Past this much over, a whistle was more likely forgotten than late. */
+  const LATE_MS = 15 * 60e3;
   const canNextGame = $derived(tournament && phase === 'ended' && game < MAX_GAMES);
   const last = $derived(lastUndoable(session.events));
   /** Real time stops at the final whistle (it keeps running through half time). */
@@ -139,6 +143,7 @@
   let sheet = $state<SheetKind | null>(null);
   let at = $state(0);
   let editing = $state<MatchEvent | null>(null);
+  let editNote = $state('');
   function openSheet(k: SheetKind) {
     at = session.gameNow();
     sheet = k;
@@ -163,10 +168,18 @@
   const sEdit = bind('edit');
   const sSetup = bind('setup');
 
-  async function clockAction() {
+  const clockAction = once(async () => {
+    if (clockChanged) return;
     if (phase === 'live') {
-      await session.record({ kind: 'period_end', period: clock.period });
-      announce(clock.period % 2 ? 'Half time' : 'Full time');
+      const [half, late] = [clock.period % 2 === 1, over];
+      const whistle = await session.record({ kind: 'period_end', period: clock.period });
+      announce(half ? 'Half time' : 'Full time');
+      if (late > LATE_MS) {
+        // Remembered long after it was blown: everyone's minutes depend on it, so ask.
+        editing = whistle;
+        openSheet('edit');
+        editNote = `The clock ran ${Math.round(late / 60e3)} minutes over. Set the time it really ended, as everyone's minutes count up to it.`;
+      }
     } else if (phase !== 'ended' || canNextGame) {
       const tapped = Date.now();
       const p = clock.period + 1;
@@ -187,7 +200,7 @@
       );
     }
     buzz(20);
-  }
+  });
   const clockLabel = $derived(
     phase === 'pre'
       ? 'Kick off'
@@ -201,14 +214,27 @@
             ? `Kick off game ${game + 1}`
             : null,
   );
+  /**
+   * The button has just come to mean something else ("Half time" → "Start 2nd half"), so for a
+   * moment it does nothing: the second half of a double tap must not start the next period.
+   */
+  let clockChanged = $state(false);
+  let labelled: string | null = null;
+  $effect(() => {
+    if (clockLabel === labelled) return;
+    labelled = clockLabel;
+    clockChanged = true;
+    const t = setTimeout(() => (clockChanged = false), 600);
+    return () => clearTimeout(t);
+  });
 
-  async function stoppageAction() {
+  const stoppageAction = once(async () => {
     if (clock.timeOff) {
       await session.record({ kind: 'time_on' });
       buzz();
       announce('Time on. Clock running');
     } else openSheet('stop');
-  }
+  });
 
   async function undo() {
     const e = await session.undo();
@@ -319,12 +345,23 @@
   });
 
   const status = $derived(
-    !app.online
-      ? 'Offline. Saved on this device'
-      : app.pending
-        ? `Saving ${app.pending}…`
-        : 'All synced',
+    !session.savedHere
+      ? 'Not saved on this device. Keep the app open'
+      : app.demo
+        ? 'Demo. Kept on this device only'
+        : !app.online
+          ? 'Offline. Saved on this device'
+          : !session.loaded
+            ? 'Checking…'
+            : session.unsent
+              ? session.stuck
+                ? `${session.unsent} not sent yet. Saved here, still trying`
+                : `Saving ${session.unsent}…`
+              : app.pending
+                ? `Saving ${app.pending}…`
+                : 'All synced',
   );
+  const trouble = $derived(!session.savedHere || (session.stuck && session.unsent > 0));
 </script>
 
 <svelte:window onkeydown={onKey} />
@@ -361,7 +398,7 @@
       <a class="back" href="/events/{event.id}" aria-label="Leave match mode"><IconBack /></a>
       <div class="ttl grow">
         <h1 class="truncate">{us} v {opponent}</h1>
-        <p class="st" class:offline={!app.online}>
+        <p class="st" class:offline={!app.online || trouble}>
           {#if !app.online}<IconOffline />{/if}<span>{status}</span>
         </p>
       </div>
@@ -445,6 +482,7 @@
               size="lg"
               block
               loading={phase !== 'live' && !session.canStart}
+              aria-disabled={clockChanged || undefined}
               onclick={clockAction}
             >
               {#snippet icon()}{#if phase === 'live'}<IconWhistle />{:else}<IconPlay
@@ -512,6 +550,7 @@
             {/if}
           </section>
         {:else if phase === 'ended' && !canNextGame}
+          <Unsent {session} />
           <a class="card done" href="/events/{event.id}/match/{tournament ? 'day' : 'summary'}">
             <strong class="grow"
               >{tournament ? 'See the tournament day' : 'See the match summary'}</strong
@@ -610,6 +649,7 @@
           onedit={staff
             ? (e) => {
                 editing = e;
+                editNote = '';
                 openSheet('edit');
               }
             : undefined}
@@ -644,7 +684,7 @@
     <SubSheet bind:open={sSub.open} {at} {ctx} />
     <StoppageSheet bind:open={sStop.open} {at} {ctx} />
     <TallySheet bind:open={sTally.open} {ctx} />
-    <EditSheet bind:open={sEdit.open} entry={editing} {ctx} />
+    <EditSheet bind:open={sEdit.open} entry={editing} note={editNote} {ctx} />
     {#if canSet}<SetupSheet bind:open={sSetup.open} {event} {cfg} />{/if}
   {/if}
 {/if}

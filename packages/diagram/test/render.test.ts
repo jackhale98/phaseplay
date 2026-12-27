@@ -2,6 +2,11 @@ import { ENTITY_KINDS, type Play } from '@phaseplay/shared';
 import { describe, expect, it } from 'vitest';
 import { DRILL_TEMPLATES } from '../src/drill-templates';
 import { draw } from '../src/draw';
+import {
+  layoutMatchDocument,
+  renderMatchDocument,
+  type MatchDocumentInput,
+} from '../src/export/match-document';
 import { renderMatchReport, type MatchReportInput } from '../src/export/match-report';
 import { PAPER_PX, renderDrillCard, renderPlayImage } from '../src/export/png';
 import { renderTeamSheet, type TeamSheetInput } from '../src/export/sheet';
@@ -294,6 +299,64 @@ describe('team sheet', () => {
       { factory, scale: 0.5 },
     );
     expect([created[0]!.width, created[0]!.height]).toEqual([540, 960]);
+  });
+});
+
+describe('match document (PDF)', () => {
+  const doc = (rows: number): MatchDocumentInput => ({
+    team,
+    opponent: 'Riverside RFC',
+    score: { us: 24, them: 17 },
+    result: 'Win',
+    status: 'Full time',
+    subtitle: 'League · Riverside Park',
+    date: 'Sat 14 Mar',
+    scorers: [],
+    progression: [{ minute: 5, us: 5, them: 0 }],
+    sections: [
+      { kind: 'table', title: 'Cards', head: ['A'], cols: [{ w: 1 }], rows: [], empty: 'None.' },
+      {
+        kind: 'pitch',
+        title: 'Where',
+        forLabel: 'To us',
+        againstLabel: 'To them',
+        marks: [{ x: 0.5, y: 0.5, n: 1, kind: 'for' }],
+      },
+      {
+        kind: 'table',
+        title: 'Match log',
+        head: ['Clock', 'What'],
+        cols: [{ w: 1 }, { w: 4 }],
+        rows: Array.from({ length: rows }, (_, i) => [`${i}:00`, `Entry ${i}`]),
+      },
+    ],
+  });
+
+  it('flows over pages, repeating the heading, with every row once and none off the page', () => {
+    const { ctx } = mockContext();
+    const pages = layoutMatchDocument(ctx, doc(120));
+    expect(pages.length).toBeGreaterThan(2);
+    const drawn = pages.map((ops) => {
+      const m = mockContext();
+      for (const op of ops) op(m.ctx);
+      return m.calls.filter((c) => c.name === 'fillText');
+    });
+    const all = drawn.flat().map((c) => String(c.args[0]));
+    for (let i = 0; i < 120; i++) expect(all.filter((t) => t === `Entry ${i}`)).toHaveLength(1);
+    expect(all.filter((t) => t === 'Match log, continued')).toHaveLength(pages.length - 1);
+    for (const c of drawn.flat()) expect(c.args[2] as number).toBeLessThan(842);
+  });
+
+  it('writes a PDF whose cross-reference table points at its objects', async () => {
+    const { factory } = mockFactory();
+    const blob = await renderMatchDocument(doc(3), { factory });
+    expect(blob.type).toBe('application/pdf');
+    const pdf = new TextDecoder('latin1').decode(await blob.arrayBuffer());
+    expect(pdf.startsWith('%PDF-1.4')).toBe(true);
+    const start = Number(/startxref\n(\d+)/.exec(pdf)![1]);
+    expect(pdf.slice(start, start + 4)).toBe('xref');
+    const offsets = [...pdf.slice(start).matchAll(/^(\d{10}) 00000 n /gm)].map((m) => Number(m[1]));
+    offsets.forEach((o, i) => expect(pdf.slice(o).startsWith(`${i + 1} 0 obj`)).toBe(true));
   });
 });
 

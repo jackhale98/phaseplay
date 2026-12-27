@@ -22,6 +22,7 @@ import {
   dropDraft,
   loadSnapshot,
   updateSnapshot,
+  within,
   type OutboxEntry,
   type Optimistic,
   type VersionedEntity,
@@ -262,6 +263,9 @@ class AppState {
   private flushing = false;
   private flushAgain = false;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private wakeTimer: ReturnType<typeof setTimeout> | null = null;
+  /** `keep` writes already reported as refused: they're tried again, but said only once. */
+  private refused = new Set<string>();
   private retryMs = RETRY_FIRST_MS;
   /** entity:id → (version we sent → version the server returned) for our own writes. */
   private ownVersions: Record<string, Record<number, number>> = {};
@@ -582,7 +586,8 @@ class AppState {
       this.snap = applyOps(this.snap, full.optimistic);
     this.adding.add(full);
     try {
-      await (await db()).add('outbox', full);
+      const add = db().then((d) => d.add('outbox', full));
+      await (full.keep ? within(add) : add);
     } catch {
       // No IndexedDB (private mode): send directly.
       await this.send(full);
@@ -631,16 +636,25 @@ class AppState {
     this.flushAgain = false;
     const run = async () => {
       try {
+        // `keep` entries (the match log) and the rest don't wait for each other: a log the server
+        // can't take must not hold up a team edit, nor an edit's undo window the log.
+        let keepDown = false;
+        let restDown = false;
         for (;;) {
           const entries = (await this.outbox()).sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
-          const next = entries[0];
-          if (!next) break;
-          if (next.nextAt > Date.now()) {
-            setTimeout(() => void this.flush(), next.nextAt - Date.now());
+          const first = entries.find((x) => !x.keep); // these go strictly in order
+          const can = entries.filter((x) => (x.keep ? !keepDown : x === first && !restDown));
+          const now = Date.now();
+          const next = can.find((x) => x.nextAt <= now);
+          if (!next) {
+            const waiting = entries.filter((x) => x.keep || x === first).map((x) => x.nextAt);
+            const soonest = Math.min(...waiting.filter((t) => t > now));
+            if (soonest < Infinity) this.wakeAt(soonest);
             break;
           }
-          const ok = await this.send(next);
-          if (!ok) break;
+          if (await this.send(next)) continue;
+          if (next.keep) keepDown = true;
+          else restDown = true;
         }
       } finally {
         this.flushing = false;
@@ -651,6 +665,12 @@ class AppState {
     };
     if ('locks' in navigator) await navigator.locks.request('pp-outbox', run);
     else await run();
+  }
+
+  /** Flush again when the next waiting entry is due. */
+  private wakeAt(at: number) {
+    if (this.wakeTimer) clearTimeout(this.wakeTimer);
+    this.wakeTimer = setTimeout(() => void this.flush(), Math.max(0, at - Date.now()));
   }
 
   /** The connection dropped: try again soon, without waiting for another tap. */
@@ -756,7 +776,7 @@ class AppState {
       if (err.retryable) {
         if (e.seq === undefined) {
           // Private mode: there's no queue to keep it in.
-          toasts.error(`${e.label} didn't save: ${err.message}`);
+          if (!e.keep) toasts.error(`${e.label} didn't save: ${err.message}`);
           this.settle(e.id, 'failed');
           return false;
         }
@@ -766,7 +786,7 @@ class AppState {
           return false;
         }
         const attempts = e.attempts + 1;
-        if (attempts >= MAX_SERVER_RETRIES) {
+        if (attempts >= MAX_SERVER_RETRIES && !e.keep) {
           await drop();
           this.settle(e.id, 'failed');
           await this.dropLater(e, 'failed', (x) => !!x.needsEarlier);
@@ -812,7 +832,9 @@ class AppState {
         );
         this.settle(e.id, 'conflict');
       } else {
-        toasts.error(`${e.label} didn't save: ${err.message}`);
+        const said = `${e.path} ${err.message}`;
+        if (!this.refused.has(said)) toasts.error(`${e.label} didn't save: ${err.message}`);
+        if (e.keep) this.refused.add(said);
         this.settle(e.id, 'failed');
         await this.dropLater(e, 'failed', (x) => !!x.needsEarlier);
         if (err.status === 404 && e.path.includes(`/teams/${e.teamId}/sync`))

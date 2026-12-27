@@ -20,7 +20,10 @@ export type MatchReportInput = {
   opponent: string;
   score: { us: number; them: number };
   /** e.g. "Win", "Loss", "Draw" or "Bonus-point win". */
+  /** Empty while the match isn't over. */
   result: string;
+  /** Where the match had got to. Default "Full time". */
+  status?: string;
   /**
    * Scorers and cards in match order: minutes alone can't order them, as the second half starts
    * again at the half length however long the first one ran.
@@ -281,14 +284,17 @@ export function paintMatchReport(ctx: Ctx2D, W: number, H: number, input: MatchR
   ctx.textBaseline = 'middle';
   ctx.font = font(800, 28 * k);
   ctx.fillStyle = c.muted;
-  ctx.fillText('FULL TIME', m, L.label * k);
-  const ftW = ctx.measureText('FULL TIME').width;
+  const status = (input.status ?? 'Full time').toUpperCase();
+  ctx.fillText(status, m, L.label * k);
+  const ftW = ctx.measureText(status).width;
   ctx.font = font(800, 26 * k);
   const res = input.result.toUpperCase();
-  const rw = ctx.measureText(res).width + 32 * k;
-  fillRound(ctx, m + ftW + 20 * k, L.label * k - 20 * k, rw, 40 * k, 20 * k, c.ring);
-  ctx.fillStyle = textOn(c.ring);
-  ctx.fillText(res, m + ftW + 36 * k, L.label * k + 1);
+  if (res) {
+    const rw = ctx.measureText(res).width + 32 * k;
+    fillRound(ctx, m + ftW + 20 * k, L.label * k - 20 * k, rw, 40 * k, 20 * k, c.ring);
+    ctx.fillStyle = textOn(c.ring);
+    ctx.fillText(res, m + ftW + 36 * k, L.label * k + 1);
+  }
   ctx.textAlign = 'right';
   ctx.font = font(600, 26 * k);
   ctx.fillStyle = c.muted;

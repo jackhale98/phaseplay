@@ -10,6 +10,11 @@ export type OutboxEntry = {
   method: 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   path: string;
   body?: unknown;
+  /**
+   * Never give up on it, however often the server fails, and let others past while it waits. Only
+   * for writes that can land in any order (the append-only match log).
+   */
+  keep?: boolean;
   /** Resolve If-Match at send time from the cache, so queued edits chain correctly. */
   versionOf?: { entity: VersionedEntity; id: string };
   /**
@@ -69,8 +74,36 @@ export function db() {
       void dbp?.then((x) => x.close());
       dbp = null;
     },
+    terminated() {
+      // Phones can cut the connection while the app is in the background: open a new one.
+      dbp = null;
+    },
+  });
+  const opening = dbp;
+  opening.catch(() => {
+    if (dbp === opening) dbp = null; // try again next time, rather than fail for good
   });
   return dbp;
+}
+/** Give up on storage that never answers (iOS can leave it hanging after the app was suspended). */
+export async function within<T>(p: Promise<T>, ms = 3000): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      p,
+      new Promise<never>((_, no) => {
+        timer = setTimeout(() => no(new Error('Storage did not answer')), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Drop the current connection, so the next `db()` opens a fresh one (after an unexplained failure). */
+export function reopenDb() {
+  void dbp?.then((x) => x.close()).catch(() => {});
+  dbp = null;
 }
 
 export const kv = {

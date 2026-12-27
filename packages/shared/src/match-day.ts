@@ -13,6 +13,7 @@
  */
 import {
   MAX_PERIODS,
+  clockAt,
   effectiveLog,
   reduceMatch,
   type MatchConfig,
@@ -67,10 +68,34 @@ export const gameOffsetMs = (game: number, halfMs: number) => (game - 1) * 2 * h
 
 export type DayGame = { game: number; state: MatchState; events: MatchEvent[] };
 
+const lastTap = (events: MatchEvent[]) => events.reduce((m, e) => Math.max(m, e.wallAt), 0);
+/** This far past a half's length nobody is still playing: the whistle was never tapped. */
+const overrunMs = (halfMs: number) => Math.max(15 * 60e3, halfMs * 0.75);
+const QUIET_MS = 2 * 3600e3;
+
+/**
+ * When to reduce a match at for reading (the summary, reports). Normally `now`, but a match whose
+ * last whistle was never tapped would keep its clock and everyone's minutes running for days: once
+ * it can't still be going on, it's read as at its last entry, and `unfinished` says so.
+ */
+export function readAt(
+  events: MatchEvent[],
+  cfg: Pick<MatchConfig, 'halfMs'>,
+  now: number,
+): { at: number; unfinished: boolean } {
+  const last = lastTap(events);
+  const c = clockAt(effectiveLog(events), cfg, now);
+  const into = c.gameMs - Math.max(0, c.period - 1) * cfg.halfMs;
+  const over = into > cfg.halfMs + overrunMs(cfg.halfMs) || now - last > QUIET_MS;
+  return c.inPeriod && over && last <= now
+    ? { at: last, unfinished: true }
+    : { at: now, unfinished: false };
+}
+
 /**
  * Reduce each game of the day. With `settle`, a game is reduced at its own last entry rather than
  * `now`, so one left without a full-time whistle stops counting there (season stats); live views
- * leave it off so the game in progress keeps its running clock.
+ * leave it off so the game in progress keeps its running clock. Earlier games always settle.
  */
 export function reduceDay(
   events: MatchEvent[],
@@ -78,9 +103,9 @@ export function reduceDay(
   now: number,
   opts: { settle?: boolean } = {},
 ): DayGame[] {
-  return splitGames(events).map((evs, i) => {
-    const at =
-      opts.settle && evs.length ? Math.min(now, Math.max(...evs.map((e) => e.wallAt))) : now;
+  return splitGames(events).map((evs, i, games) => {
+    const over = opts.settle || i < games.length - 1;
+    const at = over && evs.length ? Math.min(now, lastTap(evs)) : now;
     return { game: i + 1, events: evs, state: reduceMatch(evs, cfg, at) };
   });
 }

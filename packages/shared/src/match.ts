@@ -63,12 +63,17 @@ export const TALLY_KINDS = [
   'scrum_lost',
   'turnover_won',
   'turnover_lost',
+  // No longer offered, but matches recorded before still have them.
   'restart_won',
   'restart_lost',
   'tackle',
   'missed_tackle',
 ] as const;
 export type TallyKind = (typeof TALLY_KINDS)[number];
+export const SET_PIECES = ['lineout', 'scrum'] as const;
+export type SetPiece = (typeof SET_PIECES)[number];
+/** By whose ball it was; `unknown` is for entries from before that was asked. */
+export type SetPieceTally = Record<'us' | 'them' | 'unknown', { won: number; lost: number }>;
 
 const Side = v.picklist(['us', 'them']);
 const Pid = v.optional(v.nullable(Id));
@@ -117,7 +122,13 @@ export const MatchPayload = v.variant('kind', [
     type: v.picklist(['tactical', 'temporary']),
   }),
   v.object({ kind: v.literal('sub_return'), subId: v.string() }),
-  v.object({ kind: v.literal('tally'), tally: v.picklist(TALLY_KINDS), playerId: Pid }),
+  v.object({
+    kind: v.literal('tally'),
+    tally: v.picklist(TALLY_KINDS),
+    playerId: Pid,
+    /** Whose lineout (throw) or scrum (put-in) it was. Won and lost are always from our side. */
+    ball: v.optional(v.nullable(Side)),
+  }),
   v.object({
     kind: v.literal('edit'),
     supersedesId: v.string(),
@@ -445,6 +456,8 @@ export type MatchState = {
   };
   penaltiesByOffence: Record<string, number>;
   tallies: Partial<Record<TallyKind, number>>;
+  /** Lineouts and scrums again, split by whose ball it was. */
+  setPiece: Record<SetPiece, SetPieceTally>;
   /** member id → ms on field (time actually played). */
   minutesPlayed: Record<string, number>;
   /** member ids currently on the field (us). */
@@ -453,6 +466,8 @@ export type MatchState = {
   replacementsUsed: number;
   /** The effective log in match order. */
   log: MatchEvent[];
+  /** Event id → the period it counts in (its clock reading alone can't say). */
+  periodOf: Record<string, number>;
 };
 
 const SCORING: Record<ScoreType, keyof ScoringValues | null> = {
@@ -479,18 +494,43 @@ export function reduceMatch(events: MatchEvent[], cfg: MatchConfig, now: number)
   const entries = effective
     .map((e) => {
       const placed = placeEntry(e, periods, cfg.halfMs);
-      // Clock events sit where the clock itself puts them.
-      return { e, period: placed.period, at: playAt.get(e.id) ?? placed.playMs };
+      const own = e.payload.kind === 'period_start' || e.payload.kind === 'period_end';
+      return {
+        e,
+        period: own ? (e.payload as { period: number }).period : placed.period,
+        // Clock events sit where the clock itself puts them.
+        at: playAt.get(e.id) ?? placed.playMs,
+        // Corrected into this period: before its last whistle, though it was tapped after it.
+        early: !!e.timeCorrected && e.payload.kind !== 'period_end',
+      };
     })
-    .sort((a, b) => a.at - b.at || byOrder(a.e, b.e));
+    .sort(
+      (a, b) =>
+        a.at - b.at ||
+        a.period - b.period ||
+        Number(b.early) - Number(a.early) ||
+        byOrder(a.e, b.e),
+    );
   const starters = RULES[cfg.format].starters;
   const score = { us: 0, them: 0 };
   const progression: MatchState['progression'] = [];
   const penalties: MatchState['penalties'] = { for: 0, against: 0, byPeriod: {} };
   const penaltiesByOffence: Record<string, number> = {};
   const tallies: MatchState['tallies'] = {};
-  /** `from` and `until`: when the time off starts and ends, on `playMs`. */
-  const cards = new Map<string, SinBin & { returned: boolean; from: number; until: number }>();
+  const noBall = (): SetPieceTally => ({
+    us: { won: 0, lost: 0 },
+    them: { won: 0, lost: 0 },
+    unknown: { won: 0, lost: 0 },
+  });
+  const setPiece: MatchState['setPiece'] = { lineout: noBall(), scrum: noBall() };
+  /**
+   * `from` and `until`: when the time off starts and ends, on `playMs`. `tookOff`: the card took a
+   * player off the field, so its return puts them back (a carded replacement was never on it).
+   */
+  const cards = new Map<
+    string,
+    SinBin & { returned: boolean; from: number; until: number; tookOff: boolean }
+  >();
   /** A card that only repeats one already in force → that card, so its return still counts. */
   const sameAs = new Map<string, string>();
   const playing = new Set(cfg.starters);
@@ -503,14 +543,22 @@ export function reduceMatch(events: MatchEvent[], cfg: MatchConfig, now: number)
   const sentOff = new Map<string, { cardId: string; at: number }>();
   let replacementsUsed = 0;
 
+  // An entry's time can be corrected to one that hasn't been played yet: no minutes come from that.
   const goOff = (id: string, at: number) => {
     const since = onSince.get(id);
-    if (since !== undefined) played[id] = (played[id] ?? 0) + Math.max(0, at - since);
+    if (since !== undefined)
+      played[id] = (played[id] ?? 0) + Math.max(0, Math.min(at, playNow) - since);
     onSince.delete(id);
   };
   const goOn = (id: string, at: number) => {
-    if (!onSince.has(id)) onSince.set(id, at);
+    if (!onSince.has(id)) onSince.set(id, Math.min(at, playNow));
   };
+  /** Can't come on: in the bin, or sent off (for good, even once a red's replacement is on). */
+  const carded = (id: string) =>
+    [...cards.values()].some(
+      (c) =>
+        c.team === 'us' && c.playerId === id && (c.colour === 'red' || (c.tookOff && !c.returned)),
+    );
 
   for (const { e, period, at } of entries) {
     const p = e.payload;
@@ -535,6 +583,10 @@ export function reduceMatch(events: MatchEvent[], cfg: MatchConfig, now: number)
       }
       case 'tally':
         tallies[p.tally] = (tallies[p.tally] ?? 0) + 1;
+        for (const sp of SET_PIECES) {
+          if (p.tally === `${sp}_won`) setPiece[sp][p.ball ?? 'unknown'].won += 1;
+          if (p.tally === `${sp}_lost`) setPiece[sp][p.ball ?? 'unknown'].lost += 1;
+        }
         break;
       case 'card': {
         const permanent = p.colour === 'red' && (p.mode ?? cfg.redCardMode) === 'permanent';
@@ -568,6 +620,7 @@ export function reduceMatch(events: MatchEvent[], cfg: MatchConfig, now: number)
           returned: false,
           from,
           until,
+          tookOff: !!named && (playing.has(named) || !!open?.tookOff),
         });
         if (p.team === 'us' && p.playerId && playing.has(p.playerId)) {
           goOff(p.playerId, at);
@@ -575,6 +628,7 @@ export function reduceMatch(events: MatchEvent[], cfg: MatchConfig, now: number)
           if (p.colour === 'red' && !permanent) sentOff.set(p.playerId, { cardId: e.id, at });
         } else if (named && open && p.colour === 'red' && !permanent)
           sentOff.set(named, { cardId: e.id, at: from });
+        if (named && p.colour === 'red') bench.delete(named);
         break;
       }
       case 'card_return': {
@@ -582,7 +636,7 @@ export function reduceMatch(events: MatchEvent[], cfg: MatchConfig, now: number)
         // Only a yellow is returned from. One upgraded since (by another device) stays off.
         if (c && c.colour === 'yellow' && !c.returned) {
           c.returned = true;
-          if (c.team === 'us' && c.playerId) {
+          if (c.tookOff && c.playerId) {
             playing.add(c.playerId);
             goOn(c.playerId, at);
           }
@@ -590,7 +644,7 @@ export function reduceMatch(events: MatchEvent[], cfg: MatchConfig, now: number)
         break;
       }
       case 'sub': {
-        if (playing.has(p.onId)) break;
+        if (playing.has(p.onId) || carded(p.onId)) break;
         // 20-minute red card (law trial): once served, a replacement comes on for the sent-off player.
         const red = playing.has(p.offId) ? undefined : sentOff.get(p.offId);
         if (red) {
@@ -604,7 +658,7 @@ export function reduceMatch(events: MatchEvent[], cfg: MatchConfig, now: number)
           goOff(p.offId, at);
         }
         bench.delete(p.onId);
-        bench.add(p.offId);
+        if (!red) bench.add(p.offId);
         playing.add(p.onId);
         goOn(p.onId, at);
         subs.set(e.id, { offId: p.offId, onId: p.onId, type: p.type });
@@ -614,6 +668,8 @@ export function reduceMatch(events: MatchEvent[], cfg: MatchConfig, now: number)
       case 'sub_return': {
         const s = subs.get(p.subId);
         if (!s || s.type !== 'temporary' || !playing.has(s.onId)) break;
+        // Already back some other way, or since sent to the bin.
+        if (playing.has(s.offId) || carded(s.offId)) break;
         playing.delete(s.onId);
         goOff(s.onId, at);
         bench.add(s.onId);
@@ -640,15 +696,17 @@ export function reduceMatch(events: MatchEvent[], cfg: MatchConfig, now: number)
     score,
     progression,
     onField: { us: starters - down('us'), them: starters - down('them') },
-    sinBins: sinBins.map(({ returned: _r, from: _f, until: _u, ...c }) => c),
+    sinBins: sinBins.map(({ returned: _r, from: _f, until: _u, tookOff: _t, ...c }) => c),
     penalties,
     penaltiesByOffence,
     tallies,
+    setPiece,
     minutesPlayed: played,
     playing: [...playing],
     bench: [...bench],
     replacementsUsed,
     log: entries.map((x) => x.e),
+    periodOf: Object.fromEntries(entries.map((x) => [x.e.id, x.period])),
   };
 }
 

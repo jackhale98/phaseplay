@@ -1,6 +1,7 @@
 /** Read-side view of one match for the summary and the tournament day (anyone in the team). */
 import {
   matchConfig,
+  readAt,
   reduceMatch,
   type MatchConfig,
   type MatchState,
@@ -24,6 +25,8 @@ export class MatchView {
   opponent: string;
   day: DayGame[];
   whole: MatchState;
+  /** The last whistle was never tapped: times are counted up to the last entry. */
+  unfinished: boolean;
 
   constructor(eventId: string) {
     this.eventId = eventId;
@@ -39,15 +42,22 @@ export class MatchView {
     this.tournament = $derived(this.event?.type === 'tournament');
     this.us = $derived(this.snap?.team.shortName ?? 'Us');
     this.opponent = $derived(this.event?.opponent || 'Opposition');
-    this.day = $derived(reduceDay(this.session.events, this.cfg, this.session.now));
-    this.whole = $derived(reduceMatch(this.session.events, this.cfg, this.session.now));
+    const read = $derived(readAt(this.session.events, this.cfg, this.session.now));
+    this.unfinished = $derived(read.unfinished);
+    this.day = $derived(reduceDay(this.session.events, this.cfg, read.at));
+    this.whole = $derived(reduceMatch(this.session.events, this.cfg, read.at));
   }
 
   /** State for one game of a tournament (1-based), or the whole match. */
   game(n: number | null) {
-    if (!this.tournament || n === null) return { state: this.whole, offset: 0 };
+    if (!this.tournament || n === null)
+      return { state: this.whole, offset: 0, unfinished: this.unfinished };
     const g = this.day[Math.min(this.day.length, Math.max(1, n)) - 1]!;
-    return { state: g.state, offset: gameOffsetMs(g.game, this.cfg.halfMs) };
+    return {
+      state: g.state,
+      offset: gameOffsetMs(g.game, this.cfg.halfMs),
+      unfinished: g.state.clock.inPeriod && (this.unfinished || g.game < this.day.length),
+    };
   }
 
   /** Open, then keep live viewers roughly current (1 s render, refresh on focus). */

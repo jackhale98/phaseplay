@@ -10,23 +10,35 @@
     STOPPAGE_LABELS,
     type MatchEvent,
     type ScoreType,
+    type Team,
   } from '@phaseplay/shared';
   import { app } from '#lib/data/app.svelte';
   import { memberName } from '#lib/data/selectors';
-  import { day as fmtDay } from '#lib/format';
-  import { shareOrDownload, copyImage } from '#lib/share';
+  import { day as fmtDay, fullDay, ymd } from '#lib/format';
+  import { download, shareOrDownload, copyImage } from '#lib/share';
   import { toasts } from '#lib/stores/toast.svelte';
   import Button from '#lib/components/Button.svelte';
   import Sheet from '#lib/components/Sheet.svelte';
   import { loadCrest } from '#lib/crest';
   import EmptyState from '#lib/components/EmptyState.svelte';
   import Segmented from '#lib/components/Segmented.svelte';
-  import { IconBack, IconShare, IconCopy, IconMatch, IconPlay } from '#lib/icons';
+  import { IconBack, IconShare, IconCopy, IconDownload, IconMatch, IconPlay } from '#lib/icons';
   import { MatchView } from './view.svelte';
   import { minuteOf } from './log';
+  import {
+    isFinal,
+    logCsv,
+    matchStatus,
+    penaltyMarks,
+    rate,
+    reportSections,
+    tallied,
+    tallyRows,
+  } from './report';
   import ProgressionChart from './ProgressionChart.svelte';
   import MiniPitch from './MiniPitch.svelte';
   import Timeline from './Timeline.svelte';
+  import Unsent from './Unsent.svelte';
 
   let { eventId }: { eventId: string } = $props();
   // svelte-ignore state_referenced_locally
@@ -49,6 +61,9 @@
   const result = $derived(
     s.score.us > s.score.them ? 'Win' : s.score.us < s.score.them ? 'Loss' : 'Draw',
   );
+  /** No result until it's over: ahead at half time isn't a win. */
+  const final = $derived(isFinal(s.clock));
+  const status = $derived(matchStatus(s.clock, offset, g.unfinished));
   const scoring = $derived(
     s.log.filter(
       (
@@ -104,28 +119,13 @@
         : [],
     ),
   );
-  const pens = $derived(
-    s.log.flatMap((e) => (e.payload.kind === 'penalty' ? [{ e, p: e.payload }] : [])),
-  );
   const offences = $derived(
     Object.entries(s.penaltiesByOffence)
       .map(([k, n]) => ({ k, label: OFFENCE_LABELS[k as keyof typeof OFFENCE_LABELS] ?? k, n }))
       .sort((a, b) => b.n - a.n),
   );
   const maxOff = $derived(Math.max(1, ...offences.map((o) => o.n)));
-  const dots = $derived(
-    pens.flatMap(({ e, p }) =>
-      p.zone
-        ? [
-            {
-              ...p.zone,
-              kind: p.side,
-              label: `${formatClock(e.gameMs - offset)} penalty ${p.side === 'for' ? 'to us' : 'against us'}${p.offence ? `, ${OFFENCE_LABELS[p.offence]}` : ''}`,
-            },
-          ]
-        : [],
-    ),
-  );
+  const dots = $derived(penaltyMarks({ state: s, offset }));
   const endMs = $derived(Math.max(s.clock.gameMs, offset + 2 * v.cfg.halfMs));
   const minutes = $derived.by(() => {
     const ids = new Set([
@@ -146,25 +146,10 @@
         by.set(e.payload.playerId, (by.get(e.payload.playerId) ?? 0) + 1);
     return [...by.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
   });
-  const PAIRS = [
-    ['Lineouts', 'lineout_won', 'lineout_lost'],
-    ['Scrums', 'scrum_won', 'scrum_lost'],
-    ['Turnovers', 'turnover_won', 'turnover_lost'],
-    ['Restarts', 'restart_won', 'restart_lost'],
-    ['Tackles', 'tackle', 'missed_tackle'],
-  ] as const;
-  const pct = (a: number, b: number) => (a + b ? `${Math.round((a / (a + b)) * 100)}%` : '–');
-
-  let busy = $state<'square' | 'story' | 'copy' | null>(null);
-  async function report(template: 'square' | 'story') {
-    const team = v.snap?.team;
-    if (!team || !event) return;
-    const [{ renderMatchReport }, crest] = await Promise.all([
-      import('@phaseplay/diagram/export/match-report'),
-      loadCrest(team),
-    ]);
-    return renderMatchReport({
-      template,
+  let busy = $state<'square' | 'story' | 'copy' | 'pdf' | 'csv' | null>(null);
+  /** What the image and the full report both show. */
+  function common(team: Team, crest: ImageBitmap | null) {
+    return {
       team: {
         name: team.name,
         shortName: team.shortName,
@@ -174,7 +159,8 @@
       },
       opponent: v.opponent,
       score: s.score,
-      result,
+      result: final ? result : '',
+      status,
       scorers: scoring
         .filter((e) => pointsFor(e.payload.type, v.cfg.points) > 0)
         .map((e) => ({
@@ -188,19 +174,31 @@
           type: SCORE_LABELS[e.payload.type],
           team: e.payload.team,
         })),
+      progression: s.progression.map((p) => ({
+        minute: (p.chartMs - offset) / 60e3,
+        us: p.us,
+        them: p.them,
+      })),
+      date: fullDay(event!.startsAt, team.timezone),
+    };
+  }
+  async function report(template: 'square' | 'story') {
+    const team = v.snap?.team;
+    if (!team || !event) return;
+    const [{ renderMatchReport }, crest] = await Promise.all([
+      import('@phaseplay/diagram/export/match-report'),
+      loadCrest(team),
+    ]);
+    return renderMatchReport({
+      template,
+      ...common(team, crest),
       cards: cards.map((c) => ({
         minute: minuteOf(c.e.gameMs - offset),
         name: c.who,
         colour: c.colour,
         team: c.team,
       })),
-      progression: s.progression.map((p) => ({
-        minute: (p.chartMs - offset) / 60e3,
-        us: p.us,
-        them: p.them,
-      })),
       penalties: { for: s.penalties.for, against: s.penalties.against },
-      date: fmtDay(event.startsAt, team.timezone),
     });
   }
   /**
@@ -209,7 +207,9 @@
    */
   const ready: Partial<Record<'square' | 'story', Promise<Blob | undefined>>> = {};
   let readyKey = '';
-  const reportKey = $derived(`${s.score.us}-${s.score.them}-${scoring.length}-${cards.length}`);
+  const reportKey = $derived(
+    `${final || s.clock.inPeriod ? final : status}-${s.score.us}-${s.score.them}-${scoring.length}-${cards.length}`,
+  );
   $effect(() => {
     const key = reportKey;
     if (!event || !v.snap?.team) return;
@@ -221,7 +221,71 @@
     }, 600);
     return () => clearTimeout(t);
   });
-  let preview = $state<{ url: string; blob: Blob; name: string } | null>(null);
+  let preview = $state<{ url?: string; blob: Blob; name: string } | null>(null);
+
+  /** Everything, for the PDF and the spreadsheet. */
+  const source = $derived({
+    state: s,
+    cfg: v.cfg,
+    offset,
+    snap,
+    lineup: v.lineup,
+    us: v.us,
+    opponent: v.opponent,
+    tournament: v.tournament,
+    tz: snap?.team.timezone ?? 'UTC',
+    date: event ? ymd(event.startsAt, snap?.team.timezone ?? 'UTC') : '',
+    game: v.tournament ? gameNo : null,
+    unfinished: g.unfinished,
+  });
+  async function pdf() {
+    const team = v.snap?.team;
+    if (!team || !event) return;
+    const src = $state.snapshot(source) as typeof source;
+    const [{ renderMatchDocument }, crest] = await Promise.all([
+      import('@phaseplay/diagram/export/match-document'),
+      loadCrest(team),
+    ]);
+    return renderMatchDocument({
+      ...common(team, crest),
+      subtitle: [event.title, v.tournament ? `Game ${gameNo}` : null, event.locationName]
+        .filter(Boolean)
+        .join(' · '),
+      sections: reportSections(src),
+    });
+  }
+  async function save(kind: 'pdf' | 'csv') {
+    busy = kind;
+    try {
+      const blob =
+        kind === 'pdf'
+          ? await pdf()
+          : new Blob([logCsv(source)], {
+              type: 'text/csv',
+            }); /* exactly this, or Android won't share it */
+      if (!blob || !event || !snap) return;
+      const parts = [
+        v.us,
+        'v',
+        v.opponent,
+        v.tournament ? `game-${gameNo}` : '',
+        ymd(event.startsAt, snap.team.timezone),
+        kind === 'pdf' ? 'match-report.pdf' : 'match-log.csv',
+      ];
+      const name = parts
+        .filter(Boolean)
+        .join('-')
+        .replace(/[\s/\\:*?"<>|]+/g, '-');
+      const r = await shareOrDownload(blob, name, `${v.us} v ${v.opponent}`);
+      if (r === 'blocked') preview = { blob, name };
+      if (r === 'downloaded')
+        toasts.success(kind === 'pdf' ? 'Full report saved' : 'Match log saved');
+    } catch {
+      toasts.error("Couldn't make the report");
+    } finally {
+      busy = null;
+    }
+  }
 
   async function share(template: 'square' | 'story') {
     busy = template;
@@ -300,14 +364,9 @@
           <span class="tm">{v.us}</span><span class="pts tnum">{s.score.us}</span>
         </div>
         <div class="vs">
-          <span class="res {result.toLowerCase()}">{s.clock.inPeriod ? 'Live' : result}</span>
-          <small class="tnum"
-            >{s.clock.inPeriod
-              ? formatClock(s.clock.gameMs - offset)
-              : s.clock.period
-                ? 'Full time'
-                : 'Not started'}</small
-          >
+          {#if final}<span class="res {result.toLowerCase()}">{result}</span
+            >{:else if s.clock.period && !g.unfinished}<span class="res">Live</span>{/if}
+          <small class="tnum">{status}</small>
         </div>
         <div class="team r">
           <span class="pts tnum">{s.score.them}</span><span class="tm">{v.opponent}</span>
@@ -329,6 +388,14 @@
               >{/if}{/snippet}
         </EmptyState>
       {:else}
+        <Unsent session={v.session} />
+        {#if g.unfinished}
+          <p class="unf">
+            Full time wasn't tapped, so the clock and minutes stop at the last entry.
+            {#if staff && !v.tournament}Tap Full time in match mode, then set the time it really
+              ended.{/if}
+          </p>
+        {/if}
         <div class="share">
           <Button variant="primary" loading={busy === 'square'} onclick={() => share('square')}
             >{#snippet icon()}<IconShare />{/snippet}Share match report</Button
@@ -336,6 +403,14 @@
           <Button loading={busy === 'story'} onclick={() => share('story')}>Story size</Button>
           <Button variant="ghost" loading={busy === 'copy'} onclick={copy}
             >{#snippet icon()}<IconCopy />{/snippet}Copy image</Button
+          >
+        </div>
+        <div class="share" role="group" aria-label="Save the full report">
+          <Button loading={busy === 'pdf'} onclick={() => save('pdf')}
+            >{#snippet icon()}<IconDownload />{/snippet}Full report (PDF)</Button
+          >
+          <Button loading={busy === 'csv'} onclick={() => save('csv')}
+            >{#snippet icon()}<IconDownload />{/snippet}Match log and times (CSV)</Button
           >
         </div>
 
@@ -440,25 +515,26 @@
 
           <section class="card sec" aria-labelledby="h-set">
             <h2 id="h-set">Set piece and tallies</h2>
-            <table class="tt">
-              <thead
-                ><tr
-                  ><th scope="col">Tally</th><th scope="col">Won</th><th scope="col">Lost</th><th
-                    scope="col">Rate</th
-                  ></tr
-                ></thead
-              >
-              <tbody>
-                {#each PAIRS as [label, a, b] (label)}
-                  {@const x = s.tallies[a] ?? 0}
-                  {@const y = s.tallies[b] ?? 0}
-                  <tr
-                    ><th scope="row">{label}</th><td class="tnum">{x}</td><td class="tnum">{y}</td
-                    ><td class="tnum">{pct(x, y)}</td></tr
-                  >
-                {/each}
-              </tbody>
-            </table>
+            {#if tallied(tallyRows(s))}
+              <table class="tt">
+                <thead
+                  ><tr
+                    ><th scope="col">Tally</th><th scope="col">Won</th><th scope="col">Lost</th><th
+                      scope="col">Rate</th
+                    ></tr
+                  ></thead
+                >
+                <tbody>
+                  {#each tallyRows(s) as r (r.label)}
+                    <tr
+                      ><th scope="row">{r.label}</th><td class="tnum">{r.won}</td><td class="tnum"
+                        >{r.lost}</td
+                      ><td class="tnum">{rate(r.won, r.lost)}</td></tr
+                    >
+                  {/each}
+                </tbody>
+              </table>
+            {:else}<p class="subtle">None were kept for this match.</p>{/if}
             {#if tackles.length}
               <h3 class="sub">Top tacklers</h3>
               <ul class="list rows">
@@ -525,26 +601,36 @@
 <Sheet
   open={!!preview}
   onclose={() => {
-    if (preview) URL.revokeObjectURL(preview.url);
+    if (preview?.url) URL.revokeObjectURL(preview.url);
     preview = null;
   }}
   title="Match report"
-  description="Share it, or press and hold the image to save it."
+  description={preview?.url
+    ? 'Share it, or press and hold the image to save it.'
+    : "It's ready. Share it, or save it to your files."}
   size="sm"
 >
-  {#if preview}<img
+  {#if preview?.url}<img
       class="rep-prev"
       src={preview.url}
       alt="Match report: {v.us} {s.score.us}, {v.opponent} {s.score.them}"
-    />{/if}
+    />{:else if preview}<p class="rep-name">{preview.name}</p>{/if}
   {#snippet footer()}
     <Button
       variant="primary"
       onclick={async () => {
         if (!preview) return;
         const r = await shareOrDownload(preview.blob, preview.name, `${v.us} v ${v.opponent}`);
-        if (r === 'downloaded') toasts.success('Match report saved');
+        if (r === 'blocked') download(preview.blob, preview.name); // this phone won't share it
+        if (r === 'downloaded' || r === 'blocked') toasts.success('Match report saved');
       }}>Share</Button
+    >
+    <Button
+      onclick={() => {
+        if (!preview) return;
+        download(preview.blob, preview.name);
+        toasts.success('Match report saved');
+      }}>{#snippet icon()}<IconDownload />{/snippet}Save to this device</Button
     >
   {/snippet}
 </Sheet>
@@ -570,6 +656,14 @@
     align-items: center;
     gap: var(--s-3);
     margin-bottom: var(--s-4);
+  }
+  .unf {
+    margin: 0 0 var(--s-4);
+    padding: var(--s-3) var(--s-4);
+    border-radius: var(--r-md);
+    background: var(--warn-soft);
+    color: var(--warn);
+    font-size: var(--t-14);
   }
   .back {
     display: grid;
@@ -807,6 +901,10 @@
     color: var(--text-3);
     font-size: var(--t-12);
     font-weight: 700;
+  }
+  .rep-name {
+    font-weight: 700;
+    overflow-wrap: anywhere;
   }
   .rep-prev {
     display: block;

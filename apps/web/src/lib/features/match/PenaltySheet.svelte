@@ -16,6 +16,7 @@
   import MiniPitch from './MiniPitch.svelte';
   import { zoneName, type Zone } from './zones';
   import type { RecCtx } from './ctx';
+  import { once } from './once';
 
   type Offence = (typeof PENALTY_OFFENCES)[number];
   type Outcome = (typeof PENALTY_OUTCOMES)[number];
@@ -43,7 +44,7 @@
   const period = $derived(Math.max(1, ctx.state.clock.period));
   const half = $derived(ctx.state.penalties.byPeriod[period] ?? { for: 0, against: 0 });
 
-  async function save() {
+  const save = once(async () => {
     await ctx.session.record(
       { kind: 'penalty', side, offence, playerId: player, zone, outcome },
       at,
@@ -53,7 +54,7 @@
       `Penalty ${side === 'for' ? 'to us' : `to ${ctx.opponent}`}${offence ? `, ${OFFENCE_LABELS[offence]}` : ''} at ${formatClock(at - ctx.offset)}`,
     );
     open = false;
-  }
+  });
 </script>
 
 <Sheet

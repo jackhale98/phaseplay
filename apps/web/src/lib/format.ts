@@ -16,6 +16,9 @@ export const time = (ms: number, tz: string) =>
   fmt(tz, { hour: 'numeric', minute: '2-digit' }).format(ms);
 export const day = (ms: number, tz: string) =>
   fmt(tz, { weekday: 'short', day: 'numeric', month: 'short' }).format(ms);
+/** With the year, for anything that leaves the app (reports). */
+export const fullDay = (ms: number, tz: string) =>
+  fmt(tz, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }).format(ms);
 export const longDay = (ms: number, tz: string) =>
   fmt(tz, { weekday: 'long', day: 'numeric', month: 'long' }).format(ms);
 /** "Sat 12": weekday and day of the month (proposal dates). */

@@ -10,6 +10,7 @@ function world() {
   let online = true;
   const outbox: MatchEvent[][] = [];
   const local = new Map<string, MatchEvent[]>();
+  const landed = new Map<MatchEvent[], () => void>();
   const deliver = () => {
     while (online && outbox.length) {
       const batch = outbox.shift()!;
@@ -17,6 +18,7 @@ function world() {
         sent.push(e.id);
         if (!server.has(e.id)) server.set(e.id, e); // idempotent by id
       }
+      landed.get(batch)?.();
     }
   };
   const deps: MatchSyncDeps = {
@@ -26,8 +28,9 @@ function world() {
       if (!online) throw new Error('offline');
       return [...server.values()];
     },
-    enqueue: async (_id, evs) => {
+    enqueue: async (_id, evs, onSent) => {
       outbox.push(evs);
+      landed.set(evs, onSent);
       deliver();
     },
     pendingIds: async () => new Set(outbox.flat().map((e) => e.id)),
@@ -100,5 +103,78 @@ describe('MatchSync', () => {
     expect(a.events.map((e) => e.id).sort()).toEqual(b.events.map((e) => e.id).sort());
     expect(a.events).toHaveLength(2);
     expect(new Set(w.sent).size).toBe(w.sent.length);
+  });
+
+  it('counts as unsent until the server has it, also when the queue lost or refused it', async () => {
+    const w = world();
+    const s = new MatchSync('m1', w.deps);
+    await s.open();
+    w.setOnline(false);
+    await tap(s, { kind: 'period_start', period: 1 }, T0);
+    expect(s.unsent).toBe(1);
+    w.outbox.length = 0; // refused by the server, so dropped from the queue
+    w.setOnline(true);
+    expect(s.unsent).toBe(1);
+    await s.refresh();
+    expect(s.unsent).toBe(0);
+    expect(w.server.size).toBe(1);
+  });
+
+  it('keeps recording, and says so, while the device can not store or queue anything', async () => {
+    const w = world();
+    let broken = true;
+    const saved: boolean[] = [];
+    const fail = async () => {
+      if (broken) throw new Error('quota');
+    };
+    const s: MatchSync = new MatchSync(
+      'm1',
+      {
+        ...w.deps,
+        saveLocal: async (id, evs) => (await fail(), w.deps.saveLocal(id, evs)),
+        enqueue: async (id, evs, done) => (await fail(), w.deps.enqueue(id, evs, done)),
+      },
+      () => saved.push(s.savedHere),
+    );
+    await s.open();
+    await tap(s, { kind: 'period_start', period: 1 }, T0);
+    await tap(s, { kind: 'score', team: 'us', type: 'try' }, T0 + 1000, 1000);
+    expect(s.savedHere).toBe(false);
+    expect(saved).toContain(false);
+    expect(s.events).toHaveLength(2);
+    expect(s.unsent).toBe(2);
+    broken = false;
+    await s.refresh();
+    await s.persist();
+    expect(s.savedHere).toBe(true);
+    expect(s.unsent).toBe(0);
+    expect(w.local.get('m1')).toHaveLength(2);
+  });
+
+  it('remembers what was sent after a reload with no signal', async () => {
+    const w = world();
+    const s = new MatchSync('m1', w.deps);
+    await s.open();
+    await tap(s, { kind: 'period_start', period: 1 }, T0);
+    w.setOnline(false);
+    await tap(s, { kind: 'score', team: 'us', type: 'try' }, T0 + 1000, 1000);
+    await s.persist();
+    const again = new MatchSync('m1', w.deps);
+    await again.open();
+    expect(again.serverSeen).toBe(false);
+    expect(again.events).toHaveLength(2);
+    expect(again.unsent).toBe(1);
+  });
+
+  it('never makes a tap wait for the queue or for storage that hangs', async () => {
+    const w = world();
+    const never = () => new Promise<void>(() => {});
+    const s = new MatchSync('m1', { ...w.deps, enqueue: never });
+    await s.open();
+    await tap(s, { kind: 'period_start', period: 1 }, T0);
+    expect(s.events).toHaveLength(1);
+    const stuck = new MatchSync('m1', { ...w.deps, saveLocal: never });
+    await tap(stuck, { kind: 'period_start', period: 1 }, T0);
+    expect(w.outbox.flat().length + w.server.size).toBeGreaterThan(0);
   });
 });

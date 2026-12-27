@@ -10,14 +10,24 @@ import {
   type MatchPayload,
 } from '@phaseplay/shared';
 
-/** Union by id. The first copy of an id wins (pass the server copy first). Stable wall order. */
+/**
+ * Union by id. Entries never change, but a copy the server has confirmed (`createdAt`) wins over
+ * one that hasn't, so what's known to be safe stays known. Stable wall order.
+ */
 export function mergeLogs(...logs: MatchEvent[][]): MatchEvent[] {
   const byId = new Map<string, MatchEvent>();
-  for (const log of logs) for (const e of log) if (!byId.has(e.id)) byId.set(e.id, e);
+  for (const log of logs)
+    for (const e of log) {
+      const have = byId.get(e.id);
+      if (!have || (!onServer(have) && onServer(e))) byId.set(e.id, e);
+    }
   return [...byId.values()].sort(
     (a, b) => a.wallAt - b.wallAt || a.seq - b.seq || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
   );
 }
+
+/** The server has this entry: only it sets `createdAt` (or us, once it has answered). */
+export const onServer = (e: MatchEvent) => e.createdAt !== undefined;
 
 export function nextSeq(log: MatchEvent[]): number {
   let max = -1;

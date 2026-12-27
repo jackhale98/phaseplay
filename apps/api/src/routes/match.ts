@@ -2,7 +2,7 @@ import type { Hono } from 'hono';
 import { MatchAppend, type MatchEvent } from '@phaseplay/shared';
 import type { AppEnv } from '../env';
 import { route } from '../lib/router';
-import { body, notFound } from '../lib/http';
+import { HttpError, body, notFound } from '../lib/http';
 
 /** Match mode: an append-only log; the server merge is a union by id (PLAN.md M6 §Sync). */
 export function matchRoutes(app: Hono<AppEnv>) {
@@ -15,7 +15,7 @@ export function matchRoutes(app: Hono<AppEnv>) {
       c.var.db
         .prepare(
           `SELECT m.id, m.seq, m.payload, m.game_ms, m.wall_at, m.created_by, m.created_at FROM match_events m
-           WHERE m.event_id = ? AND m.team_id = ? ORDER BY m.wall_at, m.seq LIMIT 2000`,
+           WHERE m.event_id = ? AND m.team_id = ? ORDER BY m.wall_at, m.seq LIMIT 10000`,
         )
         .bind(c.req.param('eventId'), me.teamId),
     ]);
@@ -57,10 +57,13 @@ export function matchRoutes(app: Hono<AppEnv>) {
       .run();
     if (r.meta.changes === 0) {
       const exists = await c.var.db
-        .prepare('SELECT 1 FROM events WHERE id = ? AND team_id = ? AND deleted_at IS NULL')
+        .prepare('SELECT status FROM events WHERE id = ? AND team_id = ? AND deleted_at IS NULL')
         .bind(c.req.param('eventId'), me.teamId)
-        .first();
+        .first<{ status: string }>();
       if (!exists) throw notFound('Match not found');
+      // Nothing was stored: never answer "ok", or the device would think its log is safe.
+      if (exists.status !== 'confirmed')
+        throw new HttpError(409, 'conflict', 'Confirm this game before recording it');
     }
     return c.json({ ok: true, inserted: r.meta.changes });
   });

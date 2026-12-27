@@ -6,22 +6,31 @@
  * Dependencies are injected so this runs in unit tests without IndexedDB or a network.
  */
 import type { MatchEvent } from '@phaseplay/shared';
-import { mergeLogs } from './log';
+import { mergeLogs, onServer } from './log';
+
+/** The most a tap waits for the device to store it. It carries on in the background after that. */
+const SAVE_WAIT_MS = 1000;
 
 export type MatchSyncDeps = {
   loadLocal(eventId: string): Promise<MatchEvent[]>;
+  /** Add to the copy on the device, never dropping what's already in it. Rejects if it can't. */
   saveLocal(eventId: string, events: MatchEvent[]): Promise<void>;
   /** Rejects when offline. */
   fetchServer(eventId: string): Promise<MatchEvent[]>;
-  /** Queue events for upload (the outbox). */
-  enqueue(eventId: string, events: MatchEvent[]): Promise<void>;
+  /** Queue events for upload (the outbox). `onSent` runs once the server has them. */
+  enqueue(eventId: string, events: MatchEvent[], onSent: () => void): Promise<void>;
   /** Ids already waiting in the outbox for this match. */
   pendingIds(eventId: string): Promise<Set<string>>;
 };
 
+const confirmed = (e: MatchEvent): MatchEvent =>
+  onServer(e) ? e : { ...e, createdAt: Date.now() };
+
 export class MatchSync {
   events: MatchEvent[] = [];
   serverSeen = false;
+  /** The last write to the device worked, so closing the app loses nothing. */
+  savedHere = true;
   private writes: Promise<void> = Promise.resolve();
 
   constructor(
@@ -29,6 +38,11 @@ export class MatchSync {
     private deps: MatchSyncDeps,
     private onChange: (events: MatchEvent[]) => void = () => {},
   ) {}
+
+  /** Entries the server isn't known to have yet: what "synced" has to mean. */
+  get unsent(): number {
+    return this.events.reduce((n, e) => n + (onServer(e) ? 0 : 1), 0);
+  }
 
   /** Load the local copy now, then merge the server copy when reachable. */
   async open(): Promise<void> {
@@ -50,21 +64,40 @@ export class MatchSync {
       return false;
     }
     this.serverSeen = true;
-    const onServer = new Set(server.map((e) => e.id));
-    this.set(mergeLogs(server, this.events));
+    const there = new Set(server.map((e) => e.id));
+    this.set(mergeLogs(server.map(confirmed), this.events));
     this.persist();
     const pending = await this.deps.pendingIds(this.eventId).catch(() => new Set<string>());
-    const missing = this.events.filter((e) => !onServer.has(e.id) && !pending.has(e.id));
-    for (let i = 0; i < missing.length; i += 500)
-      await this.deps.enqueue(this.eventId, missing.slice(i, i + 500));
+    const missing = this.events.filter((e) => !there.has(e.id) && !pending.has(e.id));
+    for (let i = 0; i < missing.length; i += 500) await this.queue(missing.slice(i, i + 500));
     return true;
   }
 
-  /** Append one event: in memory and on the device immediately, then into the outbox. */
+  /**
+   * Append one event: in memory now, then on the device and into the outbox. Waits for the device
+   * only (and not for long), never for the outbox: when that can't store anything it sends
+   * straight away, and a tap that hangs on a weak signal invites a second one.
+   */
   async append(e: MatchEvent): Promise<void> {
     this.set(mergeLogs(this.events, [e]));
-    await this.persist();
-    await this.deps.enqueue(this.eventId, [e]);
+    const saved = this.persist();
+    void this.queue([e]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([saved, new Promise((r) => (timer = setTimeout(r, SAVE_WAIT_MS)))]);
+    clearTimeout(timer);
+  }
+
+  /** Queue for the server. If even that fails they stay unsent, and `refresh` queues them again. */
+  private async queue(events: MatchEvent[]) {
+    try {
+      await this.deps.enqueue(this.eventId, events, () => {
+        const ids = new Set(events.map((e) => e.id));
+        this.set(this.events.map((e) => (ids.has(e.id) ? confirmed(e) : e)));
+        void this.persist(); // remembered, so it still counts as sent after a reload with no signal
+      });
+    } catch {
+      this.onChange(this.events);
+    }
   }
 
   /** Serialised so a slow write never overwrites a newer one. */
@@ -72,7 +105,15 @@ export class MatchSync {
     const snapshot = this.events;
     this.writes = this.writes
       .then(() => this.deps.saveLocal(this.eventId, snapshot))
-      .catch(() => {});
+      .then(
+        () => true,
+        () => false,
+      )
+      .then((ok) => {
+        if (ok === this.savedHere) return;
+        this.savedHere = ok;
+        this.onChange(this.events);
+      });
     return this.writes;
   }
 

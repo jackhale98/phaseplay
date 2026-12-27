@@ -8,6 +8,7 @@
   import { buzz } from '#lib/haptics';
   import PlayerPicker from './PlayerPicker.svelte';
   import type { RecCtx } from './ctx';
+  import { once } from './once';
 
   type Props = { open: boolean; at: number; ctx: RecCtx };
   let { open = $bindable(), at, ctx }: Props = $props();
@@ -34,6 +35,8 @@
   let type = $state<ScoreType>('try');
   let player = $state<string | null>(null);
   let when = $state(0);
+  /** The buttons just changed under the thumb: a double tap on "Try" must not answer this. */
+  let settling = $state(false);
   let lastKicker = $state<string | null>(null);
 
   $effect(() => {
@@ -75,7 +78,7 @@
     step = 'player';
   }
 
-  async function save(pid: string | null) {
+  const save = once(async (pid: string | null) => {
     await ctx.session.record({ kind: 'score', team, type, playerId: pid }, when);
     buzz();
     if (KICKS.includes(type) && team === 'us' && pid) lastKicker = pid;
@@ -85,13 +88,16 @@
     );
     if (type === 'try') {
       step = 'conversion';
+      settling = true;
+      setTimeout(() => (settling = false), 500);
       player = team === 'us' ? kicker : null;
       return;
     }
     open = false;
-  }
+  });
 
   async function conversion(made: boolean | null) {
+    if (settling && made !== null) return;
     if (made === null) return void (open = false);
     type = made ? 'conversion' : 'conversion_miss';
     when = ctx.session.gameNow();
@@ -155,10 +161,20 @@
         />
       {/if}
       <div class="conv">
-        <button type="button" class="tb big" onclick={() => conversion(true)}>
+        <button
+          type="button"
+          class="tb big"
+          aria-disabled={settling || undefined}
+          onclick={() => conversion(true)}
+        >
           <span>Made</span><small class="tnum">+{ctx.cfg.points.conversion}</small>
         </button>
-        <button type="button" class="tb miss" onclick={() => conversion(false)}>
+        <button
+          type="button"
+          class="tb miss"
+          aria-disabled={settling || undefined}
+          onclick={() => conversion(false)}
+        >
           <span>Missed</span><small>no points</small>
         </button>
       </div>

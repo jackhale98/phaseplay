@@ -15,6 +15,7 @@ import {
 } from '@phaseplay/shared';
 import { memberName, sheetFor } from '#lib/data/selectors';
 import type { TeamSnapshot } from '#lib/data/types';
+import { zoneName } from './zones';
 
 export type Lineup = SheetLineup;
 
@@ -49,6 +50,14 @@ export const TALLY_LABELS: Record<TallyKind, string> = {
   tackle: 'Tackle made',
   missed_tackle: 'Tackle missed',
 };
+
+/** "Our throw", "Their put-in": whose lineout or scrum it was. */
+export function ballLabel(tally: TallyKind, ball: 'us' | 'them' | null | undefined) {
+  if (!ball) return undefined;
+  const whose = ball === 'us' ? 'Our' : 'Their';
+  if (tally.startsWith('lineout')) return `${whose} throw`;
+  return tally.startsWith('scrum') ? `${whose} put-in` : undefined;
+}
 
 export const periodLabel = (period: number, tournament: boolean) => {
   if (period === 0) return 'Pre-match';
@@ -111,6 +120,7 @@ export function describe(
           [
             p.offence ? OFFENCE_LABELS[p.offence] : null,
             who(p.playerId),
+            p.zone ? zoneName(p.zone) : null,
             p.outcome ? OUTCOME_LABELS[p.outcome] : null,
           ]
             .filter(Boolean)
@@ -148,7 +158,11 @@ export function describe(
       };
     }
     case 'tally':
-      return { title: TALLY_LABELS[p.tally], detail: who(p.playerId), tone: 'neutral' };
+      return {
+        title: TALLY_LABELS[p.tally],
+        detail: ballLabel(p.tally, p.ball) ?? who(p.playerId),
+        tone: 'neutral',
+      };
     case 'edit':
       return { title: 'Correction', tone: 'neutral' };
     case 'void':

@@ -200,7 +200,7 @@ Each milestone is a series of small PRs, and each milestone ends deployed to pro
   - on/off from the bench, as tactical or temporary replacements (no reason recorded)
   - warnings when the replacement limit is reached or a front-row replacement is needed
   - minutes played per player are calculated automatically
-- **Set piece and other tallies:** lineouts and scrums won or lost, turnovers, restarts, plus optional per-player tackles.
+- **Set piece and other tallies:** lineouts and scrums won or lost by whose throw or put-in it was, turnovers, plus optional per-player tackles.
 - **Timeline:**
   - every entry is timestamped and shown in a scrollable match log
   - any entry can be edited afterwards, for example to fix its time or player
@@ -208,6 +208,7 @@ Each milestone is a series of small PRs, and each milestone ends deployed to pro
 - **Afterwards:**
   - a post-match summary with score progression, penalties by type and zone, cards and minutes played
   - a match report PNG for the team chat
+  - the full report as an A4 PDF (every table, the penalty map and the timed log), and the log with its times as a CSV
   - season totals feed M7 stats
   - a 7s tournament day view shows several matches and each player's minutes across the day
 - **Sync:** an append-only match event log through the outbox. Edits are new events that supersede old ones, so merging never conflicts.

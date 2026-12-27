@@ -12,9 +12,11 @@
   import { describe, playerField } from './lineup';
   import { parseClock } from './log';
   import type { RecCtx } from './ctx';
+  import { once } from './once';
 
-  type Props = { open: boolean; entry: MatchEvent | null; ctx: RecCtx };
-  let { open = $bindable(), entry, ctx }: Props = $props();
+  /** `note`: why this was opened, when it wasn't by tapping the entry. */
+  type Props = { open: boolean; entry: MatchEvent | null; ctx: RecCtx; note?: string };
+  let { open = $bindable(), entry, ctx, note }: Props = $props();
 
   let time = $state('');
   let player = $state<string | null>(null);
@@ -51,7 +53,7 @@
   );
   const pool = $derived([...new Set([...ctx.lineup.starters, ...ctx.lineup.bench])]);
 
-  async function save() {
+  const save = once(async () => {
     touched = true;
     if (!entry || parsed === null) return;
     const gameMs = parsed + ctx.offset;
@@ -62,7 +64,9 @@
       patch.colour = colour;
       if (colour === 'red') patch.mode = ctx.cfg.redCardMode;
     }
-    const moved = gameMs !== entry.gameMs;
+    // Compared as shown: a tap rarely lands on a whole second, and changing only the player must not
+    // count as correcting the time.
+    const moved = formatClock(parsed) !== formatClock(entry.gameMs - ctx.offset);
     if (!moved && !Object.keys(patch).length) return void (open = false);
     await ctx.session.edit(entry, {
       ...(moved ? { gameMs } : {}),
@@ -70,15 +74,15 @@
     });
     ctx.announce(`${d?.title ?? 'Entry'} updated`);
     open = false;
-  }
+  });
 
-  async function remove() {
+  const remove = once(async () => {
     if (!entry) return;
     const target = entry;
     await ctx.session.remove(target);
     open = false;
     toasts.undo(`Removed: ${d?.title ?? 'entry'}`, () => void ctx.session.restore(target));
-  }
+  });
 </script>
 
 <Sheet bind:open title="Edit {d?.title ?? 'entry'}" description={d?.detail} size="md">
@@ -90,6 +94,7 @@
         void save();
       }}
     >
+      {#if note}<p>{note}</p>{/if}
       <Field label="Game time" {error} hint="Minutes and seconds on the game clock">
         {#snippet children({ id, describedby })}
           <input

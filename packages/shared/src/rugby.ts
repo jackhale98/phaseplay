@@ -195,10 +195,19 @@ export const OFFENCE_LABELS: Record<(typeof PENALTY_OFFENCES)[number], string> =
   other: 'Other',
 };
 
-export const PENALTY_OUTCOMES = ['kick_to_touch', 'scrum', 'tap', 'kick_at_goal'] as const;
+export const PENALTY_OUTCOMES = [
+  'kick_to_touch',
+  'scrum',
+  'tap',
+  'kick_at_goal',
+  'drop_22',
+  'goal_line_drop',
+] as const;
 export const OUTCOME_LABELS: Record<(typeof PENALTY_OUTCOMES)[number], string> = {
   kick_to_touch: 'Kick to touch',
   scrum: 'Scrum',
   tap: 'Tap',
   kick_at_goal: 'Kick at goal',
+  drop_22: '22 drop-out',
+  goal_line_drop: 'Goal-line drop-out',
 };

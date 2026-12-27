@@ -4,18 +4,19 @@
   import Sheet from '#lib/components/Sheet.svelte';
   import { buzz } from '#lib/haptics';
   import type { RecCtx } from './ctx';
+  import { once } from './once';
 
   type Props = { open: boolean; at: number; ctx: RecCtx };
   let { open = $bindable(), at, ctx }: Props = $props();
 
-  async function stop(reason: (typeof STOPPAGE_REASONS)[number]) {
+  const stop = once(async (reason: (typeof STOPPAGE_REASONS)[number]) => {
     await ctx.session.record({ kind: 'time_off', reason }, at);
     buzz();
     ctx.announce(
       `Time off, ${STOPPAGE_LABELS[reason].toLowerCase()}. Clock stopped at ${formatClock(at - ctx.offset)}`,
     );
     open = false;
-  }
+  });
 </script>
 
 <Sheet

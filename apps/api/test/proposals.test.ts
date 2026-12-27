@@ -91,6 +91,26 @@ describe('proposals', () => {
     expect(s.team.proposalTargets).toEqual({ '15s': 20, '7s': 10 });
   });
 
+  it('never says a match log was saved when the game is not confirmed yet', async () => {
+    const a = await fixtureTeam('Early RFC');
+    const p = await poll(a);
+    const r = await call('POST', `/api/v1/teams/${a.teamId}/events/${p.id}/match`, {
+      cookie: a.coach.cookie,
+      body: {
+        events: [
+          {
+            id: uuidv7(),
+            seq: 0,
+            gameMs: 0,
+            wallAt: Date.now(),
+            payload: { kind: 'period_start', period: 1 },
+          },
+        ],
+      },
+    });
+    expect(r.status).toBe(409);
+  });
+
   it('rejects proposals for practices and answers for other people', async () => {
     const a = await fixtureTeam('Rules RFC');
     const bad = await call('POST', `/api/v1/teams/${a.teamId}/events`, {

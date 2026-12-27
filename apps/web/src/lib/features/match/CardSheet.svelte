@@ -9,6 +9,7 @@
   import { toasts } from '#lib/stores/toast.svelte';
   import PlayerPicker from './PlayerPicker.svelte';
   import type { RecCtx } from './ctx';
+  import { once } from './once';
 
   type Props = { open: boolean; at: number; ctx: RecCtx };
   let { open = $bindable(), at, ctx }: Props = $props();
@@ -30,7 +31,7 @@
       : 'Red: off for the rest of the match',
   );
 
-  async function card(colour: 'yellow' | 'red') {
+  const card = once(async (colour: 'yellow' | 'red') => {
     await ctx.session.record(
       {
         kind: 'card',
@@ -47,7 +48,7 @@
       `${colour === 'yellow' ? 'Yellow' : 'Red'} card${who}${team === 'them' ? `, ${ctx.opponent}` : ''}. ${colour === 'yellow' ? `${sinBin} minute sin bin started` : ''}`,
     );
     open = false;
-  }
+  });
 
   const inBin = $derived(ctx.state.sinBins.filter((b) => b.colour === 'yellow'));
   const whoIn = (b: SinBin) =>
@@ -58,7 +59,7 @@
         : `${ctx.us} player`;
 
   /** The same card, now red: a correction to the yellow, so it stays one card and one player off. */
-  async function upgrade(b: SinBin) {
+  const upgrade = once(async (b: SinBin) => {
     const { session, announce } = ctx;
     const card = ctx.state.log.find((e) => e.id === b.cardId);
     if (!card) return;
@@ -71,7 +72,7 @@
       () => void session.edit(card, { patch: { colour: 'yellow' } }),
     );
     open = false;
-  }
+  });
 </script>
 
 <Sheet

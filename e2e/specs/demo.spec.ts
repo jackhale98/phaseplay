@@ -50,3 +50,24 @@ test('phaseplay.app/demo is a shareable link straight into the demo', async ({ p
   await expect(page).toHaveURL(/\/home/);
   await expect(page.getByRole('complementary', { name: 'Demo' })).toBeVisible();
 });
+
+test('a match recorded in the demo is all there in its report', async ({ page }) => {
+  await page.goto('/demo');
+  await expect(page).toHaveURL(/\/home/);
+  // The demo's next league match (fixed ids, apps/api/src/seed/demo.ts).
+  const match = '/events/e0000000-0000-7000-8000-000000000068/match';
+  await page.goto(match);
+  await page.getByRole('button', { name: 'Kick off' }).click();
+  await expect(page.getByText('Running', { exact: true })).toBeVisible();
+  await page
+    .getByRole('group', { name: 'Record' })
+    .getByRole('button', { name: 'Penalty', exact: true })
+    .click();
+  const pen = page.getByRole('dialog', { name: 'Penalty' });
+  await pen.getByRole('button', { name: 'Our half, left' }).click();
+  await pen.getByRole('button', { name: 'Save penalty' }).click();
+  await expect(pen).toBeHidden();
+  await page.goto(`${match}/summary`);
+  const where = page.getByRole('region', { name: 'Where the penalties were' });
+  await expect(where.getByRole('img', { name: /^1 penalties plotted/ })).toBeVisible();
+});

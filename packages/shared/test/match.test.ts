@@ -3,6 +3,7 @@ import fc from 'fast-check';
 import {
   dayMinutes,
   effectiveLog,
+  readAt,
   reduceDay,
   type MatchEvent,
   type MatchPayload,
@@ -519,5 +520,217 @@ describe('putting back a removed entry', () => {
       ev(T0 + 1, { kind: 'void', supersedesId: x }, 0, y),
     ];
     expect(effectiveLog(log)).toEqual([]);
+  });
+});
+
+it('returning a carded replacement does not put an extra player on the field', () => {
+  const [on, off] = [uuidv7(), uuidv7()];
+  const c = matchConfig('15s', null, { starters: [on], bench: [off] });
+  const card = ev(T0 + MIN, { kind: 'card', team: 'us', colour: 'yellow', playerId: off }, MIN);
+  const s = reduceMatch(
+    [
+      ev(T0, { kind: 'period_start', period: 1 }),
+      card,
+      ev(T0 + 12 * MIN, { kind: 'card_return', cardId: card.id }, 12 * MIN),
+    ],
+    c,
+    T0 + 20 * MIN,
+  );
+  expect(s.playing).toEqual([on]);
+  expect(s.minutesPlayed[off] ?? 0).toBe(0);
+  expect(s.onField.us).toBe(15);
+});
+
+it('a player sent off can not come back, even once a 20-minute red is replaced', () => {
+  const [off, on, other] = [uuidv7(), uuidv7(), uuidv7()];
+  const c = matchConfig(
+    '15s',
+    { redCardMode: 'replace_after_20' },
+    { starters: [off, other], bench: [on] },
+  );
+  const sub = (min: number, offId: string, onId: string) =>
+    ev(T0 + min * MIN, { kind: 'sub', team: 'us', offId, onId, type: 'tactical' }, min * MIN);
+  const log = [
+    ev(T0, { kind: 'period_start', period: 1 }),
+    ev(T0 + 5 * MIN, { kind: 'card', team: 'us', colour: 'red', playerId: off }, 5 * MIN),
+    sub(26, off, on),
+    sub(30, other, off),
+  ];
+  const s = reduceMatch(log, c, T0 + 35 * MIN);
+  expect(s.playing.sort()).toEqual([on, other].sort());
+  expect(s.bench).toEqual([]);
+  expect(s.minutesPlayed[off]).toBe(5 * MIN);
+});
+
+describe('a match left without its last whistle', () => {
+  const c = matchConfig('15s', null, { starters: ['a'], bench: [] });
+  const log = [
+    ev(T0, { kind: 'period_start', period: 1 }),
+    ev(T0 + 40 * MIN, { kind: 'period_end', period: 1 }, 40 * MIN),
+    ev(T0 + 50 * MIN, { kind: 'period_start', period: 2 }, 40 * MIN),
+    ev(T0 + 85 * MIN, { kind: 'score', team: 'us', type: 'try' }, 75 * MIN),
+  ];
+  const at = (min: number) => readAt(log, c, T0 + min * MIN);
+
+  it('keeps running while it could still be going on, then is read as at its last entry', () => {
+    expect(at(95)).toEqual({ at: T0 + 95 * MIN, unfinished: false }); // 5 over
+    expect(at(125)).toEqual({ at: T0 + 85 * MIN, unfinished: true });
+    expect(at(26 * 60)).toEqual({ at: T0 + 85 * MIN, unfinished: true });
+    const s = reduceMatch(log, c, at(26 * 60).at);
+    expect(s.minutesPlayed).toEqual({ a: 75 * MIN });
+  });
+
+  it('is left alone at half time and once it has ended', () => {
+    expect(readAt(log.slice(0, 2), c, T0 + 900 * MIN).unfinished).toBe(false);
+    const done = [...log, ev(T0 + 91 * MIN, { kind: 'period_end', period: 2 }, 81 * MIN)];
+    expect(readAt(done, c, T0 + 900 * MIN).unfinished).toBe(false);
+    expect(readAt([], c, T0).unfinished).toBe(false);
+  });
+
+  it('is noticed when the clock was stopped and never started again', () => {
+    const off = [...log, ev(T0 + 86 * MIN, { kind: 'time_off', reason: 'referee' }, 76 * MIN)];
+    expect(readAt(off, c, T0 + 900 * MIN)).toEqual({ at: T0 + 86 * MIN, unfinished: true });
+  });
+});
+
+describe('property: any log a match can produce', () => {
+  const us = Array.from({ length: 5 }, () => uuidv7());
+  const [starters, bench] = [us.slice(0, 3), us.slice(3)];
+  const c = matchConfig('15s', null, { starters, bench });
+  const player = fc.option(fc.constantFrom(...us), { nil: null });
+  const team = fc.constantFrom('us' as const, 'them' as const);
+  /** One tap. References are resolved against what was recorded before it. */
+  const tap = fc.record({
+    gap: fc.nat({ max: 6 * MIN }),
+    ref: fc.nat(),
+    /** Corrections only: a new time, sometimes. */
+    time: fc.option(fc.nat({ max: 90 * MIN }), { nil: undefined }),
+    what: fc.oneof(
+      fc.record({
+        kind: fc.constant('score' as const),
+        team,
+        type: fc.constantFrom(...SCORE_TYPES),
+        playerId: player,
+      }),
+      fc.record({
+        kind: fc.constant('penalty' as const),
+        side: fc.constantFrom('for' as const, 'against' as const),
+        outcome: fc.constantFrom('drop_22' as const, 'goal_line_drop' as const, null),
+        zone: fc.constantFrom({ x: 0.1, y: 0.5 }, null),
+      }),
+      fc.record({
+        kind: fc.constant('tally' as const),
+        tally: fc.constantFrom('lineout_won' as const, 'scrum_lost' as const, 'tackle' as const),
+        ball: fc.option(team, { nil: undefined }),
+      }),
+      fc.record({
+        kind: fc.constant('card' as const),
+        team,
+        colour: fc.constantFrom('yellow' as const, 'red' as const),
+        playerId: player,
+      }),
+      fc.record({
+        kind: fc.constant('sub' as const),
+        team: fc.constant('us' as const),
+        offId: fc.constantFrom(...us),
+        onId: fc.constantFrom(...us),
+        type: fc.constantFrom('tactical' as const, 'temporary' as const),
+      }),
+      fc.constantFrom(
+        ...(
+          ['next', 'time_off', 'time_on', 'card_return', 'sub_return', 'edit', 'void'] as const
+        ).map((kind) => ({ kind })),
+      ),
+    ),
+  });
+
+  /** Record the taps in order, as match mode does. */
+  function record(taps: (typeof tap extends fc.Arbitrary<infer T> ? T : never)[]) {
+    const log: MatchEvent[] = [];
+    let wall = T0;
+    const add = (payload: MatchPayload, gameMs?: number) =>
+      log.push(ev(wall, payload, gameMs ?? clockAt(effectiveLog(log), c, wall).gameMs));
+    add({ kind: 'period_start', period: 1 });
+    for (const { gap, ref, time, what } of taps) {
+      wall += gap + 1;
+      const clock = clockAt(effectiveLog(log), c, wall);
+      const pick = (kinds: string[]) => {
+        const of = log.filter((e) => kinds.includes(e.payload.kind));
+        return of[ref % Math.max(1, of.length)]?.id;
+      };
+      if (what.kind === 'next') {
+        if (clock.inPeriod) add({ kind: 'period_end', period: clock.period });
+        else if (clock.period < 2) add({ kind: 'period_start', period: 2 }, 40 * MIN);
+      } else if (what.kind === 'time_off') add({ kind: 'time_off', reason: 'referee' });
+      else if (what.kind === 'time_on') add({ kind: 'time_on' });
+      else if (what.kind === 'card_return') {
+        const id = pick(['card']);
+        if (id) add({ kind: 'card_return', cardId: id });
+      } else if (what.kind === 'sub_return') {
+        const id = pick(['sub']);
+        if (id) add({ kind: 'sub_return', subId: id });
+      } else if (what.kind === 'edit') {
+        const id = pick(['score', 'penalty', 'tally', 'card', 'sub', 'period_end']);
+        if (id) add({ kind: 'edit', supersedesId: id, gameMs: time, patch: {} });
+      } else if (what.kind === 'void') {
+        // Not the kick-off itself; voiding a void is "redo".
+        const id = pick(['score', 'penalty', 'tally', 'card', 'sub', 'time_off', 'void']);
+        if (id) add({ kind: 'void', supersedesId: id });
+      } else add(what as MatchPayload);
+    }
+    return { log, end: wall + MIN };
+  }
+
+  it('adds up, whatever was corrected, and comes out the same on every device', () => {
+    fc.assert(
+      fc.property(fc.array(tap, { maxLength: 60 }), fc.nat(), (taps, cut) => {
+        const { log, end } = record(taps);
+        const s = reduceMatch(log, c, end);
+        const kept = effectiveLog(log);
+
+        // Nothing recorded goes missing, and nothing appears from nowhere.
+        expect(s.log.map((e) => e.id).sort()).toEqual(kept.map((e) => e.id).sort());
+
+        const sum = { us: 0, them: 0 };
+        const pens = { for: 0, against: 0 };
+        let set = 0;
+        for (const { payload: p } of kept) {
+          if (p.kind === 'score') sum[p.team] += pointsFor(p.type, c.points);
+          if (p.kind === 'penalty') pens[p.side] += 1;
+          if (p.kind === 'tally' && p.tally !== 'tackle') set += 1;
+        }
+        expect(s.score).toEqual(sum);
+        const last = s.progression.at(-1);
+        if (last) expect({ us: last.us, them: last.them }).toEqual(sum);
+        expect({ for: s.penalties.for, against: s.penalties.against }).toEqual(pens);
+        const halves = Object.values(s.penalties.byPeriod);
+        expect(halves.reduce((n, h) => n + h.for + h.against, 0)).toBe(pens.for + pens.against);
+        const split = Object.values(s.setPiece).flatMap((x) => Object.values(x));
+        expect(split.reduce((n, x) => n + x.won + x.lost, 0)).toBe(set);
+
+        // The halves in the log run in order, and agree with the totals.
+        const order = s.log.map((e) => s.periodOf[e.id]!);
+        expect(order).toEqual([...order].sort((x, y) => x - y));
+        for (const [p, n] of Object.entries(s.penalties.byPeriod))
+          expect(
+            s.log.filter((e) => e.payload.kind === 'penalty' && s.periodOf[e.id] === Number(p)),
+          ).toHaveLength(n.for + n.against);
+
+        // Nobody plays longer than the match, or is on the field twice.
+        for (const ms of Object.values(s.minutesPlayed)) {
+          expect(ms).toBeGreaterThanOrEqual(0);
+          expect(ms).toBeLessThanOrEqual(s.clock.playMs);
+        }
+        expect(new Set(s.playing).size).toBe(s.playing.length);
+        expect(s.playing.length).toBeLessThanOrEqual(starters.length);
+        expect(s.playing.filter((id) => s.bench.includes(id))).toEqual([]);
+
+        // A device that got the entries in another order, over the wire, agrees.
+        const at = log.length ? cut % log.length : 0;
+        const wire = JSON.parse(JSON.stringify([...log.slice(at), ...log.slice(0, at)]));
+        expect(reduceMatch(wire, c, end)).toEqual(s);
+      }),
+      { numRuns: 400 },
+    );
   });
 });
