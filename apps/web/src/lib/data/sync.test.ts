@@ -46,8 +46,11 @@ function gate() {
   return { wait, open };
 }
 
+/** Each is like another tab on the same queue, so a finished test's must not keep sending. */
+const started: App[] = [];
 async function start(teamId = 'A') {
   const app = newApp();
+  started.push(app);
   app.me = { user: { id: 'u1' }, memberships: [] } as unknown as App['me'];
   await app.selectTeam(teamId);
   return app;
@@ -84,6 +87,7 @@ beforeEach(async () => {
   });
 });
 afterEach(() => {
+  for (const app of started.splice(0)) app.online = false;
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -476,5 +480,55 @@ describe('writes that must not be lost (the match log)', () => {
       await drained();
     }
     expect(errors).toHaveBeenCalledTimes(1);
+  });
+
+  it('go out after storage stops answering for a while', async () => {
+    handler = (r) => (r.method === 'GET' ? answer('A') : { body: { ok: true } });
+    const app = await start();
+    // One read that never comes back, as after iOS has suspended the app.
+    const read = vi.spyOn(IDBObjectStore.prototype, 'getAll');
+    read.mockImplementationOnce(() => new (IDBRequest as unknown as new () => IDBRequest)());
+    void app.flush();
+    await vi.waitFor(() => expect(read).toHaveBeenCalled());
+    await log(app, 1);
+    await vi.waitFor(() => expect(writes()).toHaveLength(1), 8000);
+    await drained();
+  }, 10_000);
+
+  it('are not sent again while the device will not take them out of the queue', async () => {
+    handler = (r) => (r.method === 'GET' ? answer('A') : { body: { ok: true } });
+    const app = await start();
+    const del = vi.spyOn(IDBObjectStore.prototype, 'delete').mockImplementation(() => {
+      throw new DOMException('Closing', 'InvalidStateError');
+    });
+    await log(app, 1);
+    await vi.waitFor(() => expect(writes()).toHaveLength(1));
+    await log(app, 2);
+    await vi.waitFor(() => expect(writes()).toHaveLength(2));
+    await app.flush();
+    expect(writes()).toHaveLength(2);
+    expect(await queue()).toHaveLength(2);
+    del.mockRestore();
+    await app.flush();
+    await drained();
+    expect(writes()).toHaveLength(2);
+  });
+
+  it('wait once, not twice, when a dropped connection fails both kinds of change', async () => {
+    let up = true;
+    handler = (r) => {
+      if (r.method === 'GET') return answer('A', { events: [event('e1', 1)] });
+      return up ? { body: { ok: true } } : 'drop';
+    };
+    const app = await start();
+    up = false;
+    await log(app, 1);
+    await edit(app, { title: 'New' });
+    await vi.waitFor(() => expect(writes().length).toBeGreaterThanOrEqual(2));
+    await app.flush();
+    expect((app as unknown as { retryMs: number }).retryMs).toBe(4000);
+    up = true;
+    await app.flush();
+    await drained();
   });
 });

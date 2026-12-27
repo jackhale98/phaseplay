@@ -286,6 +286,29 @@ test('closing the upload without pictures leaves no empty drill', async ({ page,
   await expect(page.getByRole('link', { name: /Half made/ })).toHaveCount(0);
 });
 
+test('a drill whose first answer got lost is not left behind twice', async ({ page, team }) => {
+  await openTeam(page, team.teamId, '/playbook?tab=drills');
+  await page.getByRole('button', { name: 'Upload a drill' }).first().click();
+  const sheet = page.getByRole('dialog', { name: 'Upload a drill' });
+  await sheet.getByLabel('Name').fill('Weak signal');
+  await sheet.locator('input[type="file"]').setInputFiles([asset(1)]);
+  await expect(sheet.getByText(/800×500 · \d+ KB/)).toBeVisible({ timeout: 15_000 });
+  let lost = false;
+  await page.route('**/drills', async (r) => {
+    if (lost || r.request().method() !== 'POST') return r.fallback();
+    lost = true;
+    await r.fetch(); // it lands, but the answer never gets back
+    await r.abort();
+  });
+  await sheet.getByRole('button', { name: 'Save drill' }).click();
+  await expect(sheet.getByRole('alert')).toBeVisible();
+  expect(lost).toBe(true);
+  await sheet.getByRole('button', { name: 'Save drill' }).click();
+  await expect(page).toHaveURL(/\/drills\/[^/?]+$/, { timeout: 20_000 });
+  await page.goto('/playbook?tab=drills');
+  await expect(page.getByRole('link', { name: /Weak signal/ })).toHaveCount(1);
+});
+
 test('a viewed picture play reopens offline', async ({ page, context, team }, info) => {
   const { id } = await apiPicturePlay(team, 'team', 'Field day exit');
   await openTeam(page, team.teamId, '/playbook');

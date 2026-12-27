@@ -68,26 +68,51 @@ export const gameOffsetMs = (game: number, halfMs: number) => (game - 1) * 2 * h
 
 export type DayGame = { game: number; state: MatchState; events: MatchEvent[] };
 
-const lastTap = (events: MatchEvent[]) => events.reduce((m, e) => Math.max(m, e.wallAt), 0);
 /** This far past a half's length nobody is still playing: the whistle was never tapped. */
 const overrunMs = (halfMs: number) => Math.max(15 * 60e3, halfMs * 0.75);
 const QUIET_MS = 2 * 3600e3;
 
+/** Can the period in progress at `at` no longer be going on, `last` being the last thing recorded? */
+function ranOver(log: MatchEvent[], cfg: Pick<MatchConfig, 'halfMs'>, at: number, last: number) {
+  const c = clockAt(log, cfg, at);
+  const into = c.gameMs - Math.max(0, c.period - 1) * cfg.halfMs;
+  return c.inPeriod && (into > cfg.halfMs + overrunMs(cfg.halfMs) || at - last > QUIET_MS);
+}
+
+/**
+ * When the last thing in a match was recorded. Corrections don't count, nor does an entry added
+ * once it can't still have been going on: putting a scorer right the next day must not give
+ * everyone another day's minutes. A whistle always counts, however late.
+ */
+export function lastPlayed(events: MatchEvent[], cfg: Pick<MatchConfig, 'halfMs'>): number {
+  const log = effectiveLog(events);
+  const clock = log.filter((e) => /^(period|time)_/.test(e.payload.kind));
+  let last = 0;
+  for (const e of log) {
+    const k = e.payload.kind;
+    const whistle =
+      k === 'period_start' || (k === 'period_end' && !clockAt(clock, cfg, e.wallAt).inPeriod);
+    if (whistle || !last || !ranOver(clock, cfg, e.wallAt, last)) last = e.wallAt;
+  }
+  return last;
+}
+
 /**
  * When to reduce a match at for reading (the summary, reports). Normally `now`, but a match whose
  * last whistle was never tapped would keep its clock and everyone's minutes running for days: once
- * it can't still be going on, it's read as at its last entry, and `unfinished` says so.
+ * it can't still be going on, it's read as at its last entry, and `unfinished` says so. The same
+ * goes for one left at half time.
  */
 export function readAt(
   events: MatchEvent[],
   cfg: Pick<MatchConfig, 'halfMs'>,
   now: number,
 ): { at: number; unfinished: boolean } {
-  const last = lastTap(events);
-  const c = clockAt(effectiveLog(events), cfg, now);
-  const into = c.gameMs - Math.max(0, c.period - 1) * cfg.halfMs;
-  const over = into > cfg.halfMs + overrunMs(cfg.halfMs) || now - last > QUIET_MS;
-  return c.inPeriod && over && last <= now
+  const last = lastPlayed(events, cfg);
+  const log = effectiveLog(events);
+  const c = clockAt(log, cfg, now);
+  const leftAtBreak = !c.inPeriod && c.period % 2 === 1 && now - last > QUIET_MS;
+  return (leftAtBreak || ranOver(log, cfg, now, last)) && last <= now
     ? { at: last, unfinished: true }
     : { at: now, unfinished: false };
 }
@@ -105,7 +130,7 @@ export function reduceDay(
 ): DayGame[] {
   return splitGames(events).map((evs, i, games) => {
     const over = opts.settle || i < games.length - 1;
-    const at = over && evs.length ? Math.min(now, lastTap(evs)) : now;
+    const at = over && evs.length ? Math.min(now, lastPlayed(evs, cfg)) : now;
     return { game: i + 1, events: evs, state: reduceMatch(evs, cfg, at) };
   });
 }

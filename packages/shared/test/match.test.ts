@@ -581,10 +581,53 @@ describe('a match left without its last whistle', () => {
   });
 
   it('is left alone at half time and once it has ended', () => {
-    expect(readAt(log.slice(0, 2), c, T0 + 900 * MIN).unfinished).toBe(false);
+    expect(readAt(log.slice(0, 2), c, T0 + 100 * MIN).unfinished).toBe(false);
     const done = [...log, ev(T0 + 91 * MIN, { kind: 'period_end', period: 2 }, 81 * MIN)];
     expect(readAt(done, c, T0 + 900 * MIN).unfinished).toBe(false);
     expect(readAt([], c, T0).unfinished).toBe(false);
+  });
+
+  it('is noticed when it was left at half time', () => {
+    expect(readAt(log.slice(0, 2), c, T0 + 900 * MIN)).toEqual({
+      at: T0 + 40 * MIN,
+      unfinished: true,
+    });
+  });
+
+  it('gives nobody more minutes for what is put right or added the next day', () => {
+    const next = T0 + 1500 * MIN;
+    const fixes: MatchEvent[][] = [
+      [ev(next, { kind: 'edit', supersedesId: log[3]!.id, patch: { type: 'penalty_goal' } })],
+      [ev(next, { kind: 'penalty', side: 'for' }, 1490 * MIN)],
+      [ev(next, { kind: 'period_end', period: 1 }, 40 * MIN)], // a phone that missed the restart
+    ];
+    for (const fix of fixes) {
+      const all = [...log, ...fix];
+      const r = readAt(all, c, next + 60 * MIN);
+      expect(r).toEqual({ at: T0 + 85 * MIN, unfinished: true });
+      expect(reduceMatch(all, c, r.at).minutesPlayed).toEqual({ a: 75 * MIN });
+      expect(reduceDay(all, c, next, { settle: true })[0]!.state.minutesPlayed).toEqual({
+        a: 75 * MIN,
+      });
+    }
+    // The last whistle does count, however late: its time is asked for when it's tapped.
+    const done = [...log, ev(next, { kind: 'period_end', period: 2 }, 81 * MIN)];
+    expect(readAt(done, c, next + MIN).unfinished).toBe(false);
+  });
+
+  it('full time still ends a match whose half-time entries were removed', () => {
+    const all = [log[0]!, ev(T0 + 80 * MIN, { kind: 'period_end', period: 2 }, 80 * MIN)];
+    const s = reduceMatch(all, c, T0 + 900 * MIN);
+    expect(s.clock.inPeriod).toBe(false);
+    expect(s.minutesPlayed).toEqual({ a: 80 * MIN });
+  });
+
+  it("another phone's late half-time whistle does not end the second half", () => {
+    const late = ev(T0 + 52 * MIN, { kind: 'period_end', period: 1 }, 42 * MIN);
+    const all = [...log, late];
+    const s = reduceMatch(all, c, T0 + 86 * MIN);
+    expect(s.clock).toMatchObject({ period: 2, inPeriod: true, gameMs: 76 * MIN });
+    expect(s.minutesPlayed).toEqual({ a: 76 * MIN });
   });
 
   it('is noticed when the clock was stopped and never started again', () => {

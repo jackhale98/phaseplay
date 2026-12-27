@@ -27,6 +27,7 @@ export async function api<T = unknown>(path: string, init: ReqInit = {}): Promis
   if (init.body !== undefined) headers['content-type'] = 'application/json';
   if (init.ifMatch) headers['if-match'] = String(init.ifMatch);
   let res: Response;
+  let text: string;
   try {
     res = await fetch(path, {
       method: init.method ?? 'GET',
@@ -35,11 +36,11 @@ export async function api<T = unknown>(path: string, init: ReqInit = {}): Promis
       credentials: 'same-origin',
       signal: init.signal,
     });
+    text = await res.text(); // the connection can still drop here
   } catch (e) {
     if ((e as Error).name === 'AbortError') throw e;
     throw new ApiError(0, 'network', "You're offline. We'll sync when you're back.");
   }
-  const text = await res.text();
   let data: unknown;
   try {
     data = text ? JSON.parse(text) : null;

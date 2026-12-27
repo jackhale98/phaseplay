@@ -15,7 +15,7 @@ import {
 import { api } from '#lib/api';
 import { app } from '#lib/data/app.svelte';
 import { teamPath } from '#lib/data/actions';
-import { db, reopenDb, within } from '#lib/data/idb';
+import { db, steady } from '#lib/data/idb';
 import { createEvent, lastUndoable, mergeLogs, toInput } from './log';
 import { MatchSync, type MatchSyncDeps } from './sync';
 
@@ -37,27 +37,39 @@ function teamReady(): Promise<void> {
   });
 }
 
+/** Past this the server isn't answering: carry on with what's here, and ask again later. */
+const FETCH_MAX_MS = 20_000;
+
+/** This match's entries still in the queue. */
+async function waiting(eventId: string): Promise<MatchEvent[]> {
+  const queue = await (await db()).getAll('outbox');
+  return queue
+    .filter((e) => e.method === 'POST' && e.path.endsWith(`/events/${eventId}/match`))
+    .flatMap((e) => (e.body as { events?: MatchEvent[] } | undefined)?.events ?? []);
+}
+
 export const browserDeps: MatchSyncDeps = {
   async loadLocal(eventId) {
-    return (await within(db().then((d) => d.get('match', eventId))))?.events ?? [];
+    // With what's still in the queue: closed at the wrong moment, an entry can be in there alone.
+    return steady(async () => {
+      const stored = (await (await db()).get('match', eventId))?.events ?? [];
+      return mergeLogs(stored, await waiting(eventId));
+    });
   },
   async saveLocal(eventId, events) {
     // Added to what's stored, in one step: another tab may have recorded something meanwhile.
-    const write = async () => {
+    return steady(async () => {
       const tx = (await db()).transaction('match', 'readwrite');
       const stored = (await tx.store.get(eventId))?.events ?? [];
-      await Promise.all([tx.store.put({ eventId, events: mergeLogs(events, stored) }), tx.done]);
-    };
-    try {
-      await within(write());
-    } catch {
-      reopenDb();
-      await within(write());
-    }
+      const all = mergeLogs(events, stored);
+      await Promise.all([tx.store.put({ eventId, events: all }), tx.done]);
+      return all;
+    });
   },
   async fetchServer(eventId) {
     await teamReady();
-    return (await api<MatchEventsResponse>(matchPath(eventId))).events;
+    const signal = AbortSignal.timeout?.(FETCH_MAX_MS);
+    return (await api<MatchEventsResponse>(matchPath(eventId), { signal })).events;
   },
   async enqueue(eventId, events, onSent) {
     const id = crypto.randomUUID();
@@ -74,15 +86,7 @@ export const browserDeps: MatchSyncDeps = {
     });
   },
   async pendingIds(eventId) {
-    const path = matchPath(eventId);
-    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- plain return value
-    const out = new Set<string>();
-    for (const e of await within(db().then((d) => d.getAll('outbox')))) {
-      if (e.method !== 'POST' || e.path !== path) continue;
-      for (const x of (e.body as { events?: { id: string }[] } | undefined)?.events ?? [])
-        out.add(x.id);
-    }
-    return out;
+    return new Set((await steady(() => waiting(eventId))).map((e) => e.id));
   },
 };
 
@@ -92,6 +96,8 @@ export const TAP_WAIT_MS = 2000;
 /** Entries the server still lacks are checked and queued again: first after this, then less often. */
 const RESEND_FIRST_MS = 10_000;
 const RESEND_MAX_MS = 5 * 60e3;
+/** How often to try again to read a log the device wouldn't give us. */
+const REREAD_MS = 10_000;
 
 let asked = false;
 /** Ask the browser not to clear this site's storage when space runs low: a match may be in it. */
@@ -111,18 +117,25 @@ export class MatchSession {
   loaded = $state(false);
   /** The first look for the server's log is over: it came, or we stopped waiting for it. */
   settled = $state(false);
-  /** False while finding out whether another device has already started this period. */
-  canStart = $state(false);
+  private checked = $state(false);
+  /** False: the log on this device couldn't be read, so there may be more than what's shown. */
+  localRead = $state<boolean | null>(null);
   /** Entries the server doesn't have yet. */
   unsent = $state(0);
   /** They have been waiting for a while: something is wrong, not just slow. */
   stuck = $state(false);
   /** The server's log has been merged since this was opened. */
   serverSeen = $state(false);
+  /**
+   * False while finding out whether this match is already under way: started on another device, or
+   * on this one and its storage isn't answering. Kicking off again would put two matches in one log.
+   */
+  canStart = $derived(this.checked && (!!this.localRead || this.serverSeen));
   /** False when the device couldn't store the log, so closing the app could lose it. */
   savedHere = $state(true);
   private resendMs = RESEND_FIRST_MS;
   private resendAt = 0;
+  private rereadAt = 0;
   private sync: MatchSync;
   private refreshing: Promise<boolean> | null = null;
   private checks = 0;
@@ -136,6 +149,7 @@ export class MatchSession {
     this.sync = new MatchSync(eventId, deps, (evs) => {
       this.events = evs;
       this.savedHere = this.sync.savedHere;
+      this.localRead = this.sync.localSeen;
       this.serverSeen = this.sync.serverSeen;
       this.unsent = this.sync.unsent;
       if (this.unsent) return;
@@ -159,17 +173,34 @@ export class MatchSession {
    */
   async catchUp(waitMs = OPEN_WAIT_MS) {
     const check = ++this.checks;
-    this.canStart = false;
+    this.checked = false;
     this.refreshing = this.sync.refresh();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const enough = new Promise((r) => (timer = setTimeout(r, app.online ? waitMs : 0)));
     await Promise.race([this.refreshing, enough]);
     clearTimeout(timer);
-    if (check === this.checks) this.canStart = true;
+    if (check === this.checks) this.checked = true;
   }
 
   refresh() {
     return this.sync.refresh();
+  }
+
+  /** Read this device's copy again, after it couldn't be. */
+  reread() {
+    this.rereadAt = Date.now() + REREAD_MS;
+    return this.sync.loadLocal();
+  }
+
+  /** Fetch the server's log for a report. False if it didn't answer in time: some may be missing. */
+  async upToDate(waitMs = TAP_WAIT_MS): Promise<boolean> {
+    if (app.demo) return true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const enough = new Promise<false>((r) => (timer = setTimeout(() => r(false), waitMs)));
+    const answered = await Promise.race([this.sync.refresh(), enough]);
+    clearTimeout(timer);
+    this.now = Date.now();
+    return answered;
   }
 
   start(everyMs = 250) {
@@ -177,9 +208,13 @@ export class MatchSession {
     this.now = Date.now();
     this.timer = setInterval(() => {
       this.now = Date.now();
+      if (this.localRead === false && this.now >= this.rereadAt) void this.reread();
       this.resend();
     }, everyMs);
+    addEventListener('online', this.back);
   }
+  /** Signal again: get what other phones recorded meanwhile. */
+  private back = () => void this.sync.refresh();
 
   /**
    * The queue drops what the server refuses, and could itself have failed. While anything is
@@ -197,6 +232,7 @@ export class MatchSession {
   stop() {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    removeEventListener('online', this.back);
   }
 
   /** The game clock right now (from timestamps). */

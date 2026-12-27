@@ -10,6 +10,8 @@
   import { IconBack, IconMatch, IconPlay, IconChevronRight } from '#lib/icons';
   import { MatchView } from './view.svelte';
   import { dayMinutes, gameOffsetMs, MAX_GAMES } from './day';
+  import { isFinal, matchStatus } from './report';
+  import Unsent from './Unsent.svelte';
   import MatchDayKit from '#lib/features/kit/MatchDayKit.svelte';
 
   let { eventId }: { eventId: string } = $props();
@@ -66,12 +68,14 @@
 
     <div class="kit"><MatchDayKit eventId={event.id} /></div>
 
+    <Unsent session={v.session} />
     <h2 class="section-title">Games</h2>
     {#if started.length}
       <ol class="list games">
         {#each started as g (g.game)}
           {@const st = g.state}
-          {@const live = st.clock.inPeriod}
+          {@const noEnd = v.game(g.game).unfinished}
+          {@const final = isFinal(st.clock)}
           <li>
             <a class="card game" href="/events/{event.id}/match/summary">
               <span class="gn">Game {g.game}</span>
@@ -81,12 +85,14 @@
               >
               <span
                 class="res"
-                class:won={st.score.us > st.score.them}
-                class:lost={st.score.us < st.score.them}
+                class:won={final && st.score.us > st.score.them}
+                class:lost={final && st.score.us < st.score.them}
               >
-                {live
-                  ? `Live ${formatClock(st.clock.gameMs - gameOffsetMs(g.game, v.cfg.halfMs))}`
-                  : result(st.score.us, st.score.them)}
+                {final
+                  ? result(st.score.us, st.score.them)
+                  : st.clock.inPeriod && !noEnd
+                    ? `Live ${formatClock(st.clock.gameMs - gameOffsetMs(g.game, v.cfg.halfMs))}`
+                    : matchStatus(st.clock, gameOffsetMs(g.game, v.cfg.halfMs), noEnd)}
               </span>
               <IconChevronRight />
             </a>

@@ -11,6 +11,7 @@ import { app } from '#lib/data/app.svelte';
 import type { TeamSnapshot } from '#lib/data/types';
 import { MatchSession } from './session.svelte';
 import { configFor, lineupFor, type Lineup } from './lineup';
+import { isFinal } from './report';
 import { gameOffsetMs, reduceDay, type DayGame } from './day';
 
 export class MatchView {
@@ -56,7 +57,10 @@ export class MatchView {
     return {
       state: g.state,
       offset: gameOffsetMs(g.game, this.cfg.halfMs),
-      unfinished: g.state.clock.inPeriod && (this.unfinished || g.game < this.day.length),
+      unfinished:
+        g.state.clock.period > 0 &&
+        !isFinal(g.state.clock) &&
+        (this.unfinished || g.game < this.day.length),
     };
   }
 

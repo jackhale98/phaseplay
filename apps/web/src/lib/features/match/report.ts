@@ -37,7 +37,23 @@ export type ReportSource = {
   game?: number | null;
   /** The last whistle was never tapped, so times stop at the last entry. */
   unfinished: boolean;
+  /** Why some of the match may be missing from this copy, if it may be. */
+  missing?: string;
 };
+
+/** What a report made without the server's log, or without this device's, has to own up to. */
+export function missingNote(upToDate: boolean, localRead: boolean | null, at: string): string {
+  return [
+    upToDate
+      ? ''
+      : `Made ${at} without reaching the server, so entries from other phones may be missing.`,
+    localRead === false
+      ? "This device's own log couldn't be read, so its unsent entries may be missing."
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
 
 /** Won / lost rows. Lineouts and scrums are split by whose ball; old restarts show only if counted. */
 export function tallyRows(s: MatchState): { label: string; won: number; lost: number }[] {
@@ -336,9 +352,10 @@ const cell = (v: string) => {
 };
 
 /** The match log as a spreadsheet (with a byte-order mark, so Excel reads accents). Every row says
- *  which match it's from, so logs can be put together. */
+ *  which match it's from, so logs can be put together. If some may be missing, the last row says so. */
 export function logCsv(src: ReportSource): string {
   const match = `${src.us} v ${src.opponent}${src.game ? `, game ${src.game}` : ''}`;
+  const note = src.missing ? [[src.date, match, '', '', '', 'Note', src.missing, '']] : [];
   const rows = logRows(src).map((r) => [
     src.date,
     match,
@@ -350,5 +367,7 @@ export function logCsv(src: ReportSource): string {
     r.score,
   ]);
   const head = ['Date', 'Match', 'Half', 'Game clock', 'Time of day', 'What', 'Details', 'Score'];
-  return '\uFEFF' + [head, ...rows].map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n';
+  return (
+    '\uFEFF' + [head, ...rows, ...note].map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n'
+  );
 }

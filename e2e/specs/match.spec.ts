@@ -606,6 +606,7 @@ test('a forgotten full time asks when it really ended, and is said until then', 
   await expect(fix).toContainText('Set the time it really ended');
   await fix.getByLabel('Game time').fill('81:30');
   await fix.getByRole('button', { name: 'Save changes' }).click();
+  await expect(fix).toBeHidden(); // it closes once the entry is stored
   await page.goto(`/events/${eventId}/match/summary`);
   await expect(page.getByRole('region', { name: 'Final score' })).toContainText('Full time');
   await expect(
@@ -718,6 +719,112 @@ test.describe('when saving goes wrong', () => {
     await page.goto(`/events/${eventId}/match/summary`);
     await expect(page.getByText('This is the copy on this device.')).toBeVisible();
     await expect(page.getByText(/only on this device/)).toHaveCount(0);
+  });
+
+  test('a report made without the server says so, and one made with it does not', async ({
+    page,
+    team,
+  }) => {
+    const { eventId } = await setup(team);
+    await openRecorder(page, team, eventId);
+    await page.getByRole('button', { name: 'Kick off' }).click();
+    await expect(page.getByText('Running', { exact: true })).toBeVisible();
+    await expect(page.getByText('All synced')).toBeVisible();
+    let down = true;
+    await page.route(`**/events/${eventId}/match`, (r) =>
+      down && r.request().resourceType() === 'fetch' ? r.abort() : r.fallback(),
+    );
+    await page.goto(`/events/${eventId}/match/summary`);
+    await expect(page.getByText('This is the copy on this device.')).toBeVisible();
+    const csv = async () => {
+      const file = page.waitForEvent('download');
+      await page.getByRole('button', { name: 'Match log and times (CSV)' }).click();
+      return readFile(await (await file).path(), 'utf8');
+    };
+    expect(await csv()).toContain('without reaching the server');
+
+    // Another phone records something. This one gets it as soon as the signal is back.
+    await team.post(`/teams/${team.teamId}/events/${eventId}/match`, {
+      events: [
+        {
+          id: uuid(),
+          seq: 9,
+          payload: { kind: 'score', team: 'them', type: 'try' },
+          gameMs: 1000,
+          wallAt: Date.now(),
+        },
+      ],
+    });
+    down = false;
+    await page.evaluate(() => dispatchEvent(new Event('online')));
+    await expect(page.getByText('This is the copy on this device.')).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Final score' })).toContainText('5');
+    const full = await csv();
+    expect(full).toContain('Harlow');
+    expect(full).not.toContain('Note');
+  });
+
+  test('a match log the device will not give up is not taken for a new match', async ({
+    page,
+    team,
+    axe,
+  }) => {
+    const { eventId } = await setup(team);
+    await openRecorder(page, team, eventId);
+    await page.getByRole('button', { name: 'Kick off' }).click();
+    await expect(page.getByText('Running', { exact: true })).toBeVisible();
+    await expect(page.getByText('All synced')).toBeVisible();
+    await page.route(`**/events/${eventId}/match`, (r) =>
+      r.request().resourceType() === 'fetch' ? r.abort() : r.fallback(),
+    );
+    await page.addInitScript(() => {
+      const w = window as unknown as { broken: boolean };
+      w.broken = true;
+      const get = IDBObjectStore.prototype.get;
+      IDBObjectStore.prototype.get = function (...a: Parameters<typeof get>) {
+        if (this.name === 'match' && w.broken) throw new DOMException('Lost', 'UnknownError');
+        return get.apply(this, a);
+      };
+    });
+    await page.reload();
+    const warning = page.getByRole('alert').filter({ hasText: "Can't read the match log" });
+    await expect(warning).toBeVisible();
+    const kickOff = page.getByRole('button', { name: 'Kick off' });
+    await expect(kickOff).toHaveAttribute('aria-busy', 'true');
+    await axe(page);
+    await page.evaluate(() => ((window as unknown as { broken: boolean }).broken = false));
+    await warning.getByRole('button', { name: 'Try again' }).click();
+    await expect(warning).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Half time' })).toBeVisible();
+  });
+
+  test('an entry that only made it into the queue is still there after a reload', async ({
+    page,
+    team,
+  }) => {
+    const { eventId } = await setup(team);
+    await openRecorder(page, team, eventId);
+    await page.route(`**/events/${eventId}/match`, (r) =>
+      r.request().resourceType() === 'fetch' ? r.abort() : r.fallback(),
+    );
+    await page.getByRole('button', { name: 'Kick off' }).click();
+    await expect(page.getByText('Running', { exact: true })).toBeVisible();
+    await expect(page.getByText(/^Saving 1|^1 not sent/)).toBeVisible();
+    await page.evaluate(
+      (id) =>
+        new Promise<void>((resolve) => {
+          const open = indexedDB.open('phaseplay');
+          open.onsuccess = () => {
+            const tx = open.result.transaction('match', 'readwrite');
+            tx.objectStore('match').delete(id);
+            tx.oncomplete = () => resolve();
+          };
+        }),
+      eventId,
+    );
+    await page.reload();
+    await expect(page.getByText('Running', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Half time' })).toBeVisible();
   });
 
   test('two tabs on one phone, offline, keep what both recorded', async ({

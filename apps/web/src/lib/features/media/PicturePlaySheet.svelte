@@ -111,7 +111,7 @@
     try {
       let id = play?.id ?? createdId;
       if (!id) {
-        id = uuidv7();
+        createdId = id = uuidv7(); // known before it's sent: the answer can get lost
         await api(teamPath('/plays'), {
           method: 'POST',
           body: {
@@ -122,7 +122,6 @@
             data: picturePlaceholder(id, fields.title, format),
           },
         });
-        createdId = id;
         const meta: PlayMeta = {
           id,
           teamId: app.teamId!,
@@ -188,10 +187,8 @@
       try {
         await api(teamPath(`/plays/${id}`), { method: 'DELETE' });
       } catch {}
-      await app.putRow(app.teamId!, 'plays', id, {
-        ...app.snap?.rows.plays[id],
-        deletedAt: Date.now(),
-      });
+      const row = app.snap?.rows.plays[id];
+      if (row) await app.putRow(app.teamId!, 'plays', id, { ...row, deletedAt: Date.now() });
     }
   }
 </script>

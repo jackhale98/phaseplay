@@ -46,6 +46,8 @@ export type MatchDocumentInput = Pick<
   subtitle: string;
   /** e.g. "Full time". */
   status: string;
+  /** A warning about the whole report, boxed above everything else. */
+  notice?: string;
   sections: DocSection[];
 };
 
@@ -101,6 +103,15 @@ export function layoutMatchDocument(ctx: Ctx2D, input: MatchDocumentInput): Op[]
     }
     y += 2;
   };
+
+  if (input.notice) {
+    ctx.font = font(650, 10);
+    const lines = wrapText(ctx, input.notice, INNER - 24, 4);
+    const [top, h] = [y - 8, lines.length * 13 + 14];
+    draw((c) => fillRound(c, M, top, INNER, h, 6, '#fef3c7'));
+    lines.forEach((l, i) => text(l, M + 12, top + 17 + i * 13, font(650, 10), '#78350f'));
+    y = top + h + 18;
+  }
 
   for (const s of input.sections) {
     if (s.kind === 'pitch') {

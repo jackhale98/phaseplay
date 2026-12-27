@@ -177,4 +177,28 @@ describe('MatchSync', () => {
     await tap(stuck, { kind: 'period_start', period: 1 }, T0);
     expect(w.outbox.flat().length + w.server.size).toBeGreaterThan(0);
   });
+
+  it('does not take a log it could not read for an empty match', async () => {
+    const w = world();
+    w.setOnline(false);
+    const first = new MatchSync('m1', w.deps);
+    await first.open();
+    await tap(first, { kind: 'period_start', period: 1 }, T0);
+    const s = new MatchSync('m1', {
+      ...w.deps,
+      loadLocal: () => Promise.reject(new Error('Storage did not answer')),
+      saveLocal: async (id, evs) => {
+        const all = [...(w.local.get(id) ?? []), ...evs];
+        w.local.set(id, all);
+        return all;
+      },
+    });
+    await s.open();
+    expect(s.events).toHaveLength(0);
+    expect(s.localSeen).toBe(false);
+    // The next save gets hold of the stored copy: what was in it is back.
+    await tap(s, { kind: 'score', team: 'us', type: 'try' }, T0 + 1000, 1000);
+    expect(s.localSeen).toBe(true);
+    expect(s.events.map((e) => e.payload.kind)).toEqual(['period_start', 'score']);
+  });
 });

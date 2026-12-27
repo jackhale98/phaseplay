@@ -328,6 +328,10 @@ describe('matchLine', () => {
     const log = fullMatch().slice(0, 4); // up to 12'
     const l = matchLine({ event: game, sheet, log, defaultFormat: '15s' });
     expect(l.minutes[ids[1]!]).toBe(12 * MIN);
+    // Putting an entry right the next day doesn't add a day of play.
+    const fix = ev(12, { kind: 'edit', supersedesId: log[3]!.id, gameMs: 11 * MIN }, 1500 * MIN);
+    const fixed = matchLine({ event: game, sheet, log: [...log, fix], defaultFormat: '15s' });
+    expect(fixed.minutes[ids[1]!]).toBe(12 * MIN);
   });
 
   it('a tournament game left without full time stops counting at its last entry', () => {

@@ -106,6 +106,19 @@ export function reopenDb() {
   dbp = null;
 }
 
+/**
+ * A storage step that always ends: given up on if it doesn't answer, then tried once more on a
+ * fresh connection. `step` must call `db()` itself and be safe to run twice.
+ */
+export async function steady<T>(step: () => Promise<T>): Promise<T> {
+  try {
+    return await within(step());
+  } catch {
+    reopenDb();
+    return await within(step());
+  }
+}
+
 export const kv = {
   async get<T>(key: string): Promise<T | undefined> {
     try {

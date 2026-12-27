@@ -174,6 +174,8 @@
       const [half, late] = [clock.period % 2 === 1, over];
       const whistle = await session.record({ kind: 'period_end', period: clock.period });
       announce(half ? 'Half time' : 'Full time');
+      // Another phone may have blown it already, and moved on: catch up with that now.
+      void session.refresh();
       if (late > LATE_MS) {
         // Remembered long after it was blown: everyone's minutes depend on it, so ask.
         editing = whistle;
@@ -185,6 +187,7 @@
       const p = clock.period + 1;
       // This screen may have been open a while: another device can have started it meanwhile.
       await session.catchUp(TAP_WAIT_MS);
+      if (!session.canStart) return announce("Can't read the match log on this device");
       // From the log, not the clock: a start from a device whose time is ahead isn't on it yet.
       const started = effectiveLog(session.events).some(
         (e) => e.payload.kind === 'period_start' && e.payload.period >= p,
@@ -345,23 +348,27 @@
   });
 
   const status = $derived(
-    !session.savedHere
-      ? 'Not saved on this device. Keep the app open'
-      : app.demo
-        ? 'Demo. Kept on this device only'
-        : !app.online
-          ? 'Offline. Saved on this device'
-          : !session.loaded
-            ? 'Checking…'
-            : session.unsent
-              ? session.stuck
-                ? `${session.unsent} not sent yet. Saved here, still trying`
-                : `Saving ${session.unsent}…`
-              : app.pending
-                ? `Saving ${app.pending}…`
-                : 'All synced',
+    session.localRead === false
+      ? "Can't read the log on this device"
+      : !session.savedHere
+        ? 'Not saved on this device. Keep the app open'
+        : app.demo
+          ? 'Demo. Kept on this device only'
+          : !app.online
+            ? 'Offline. Saved on this device'
+            : !session.loaded
+              ? 'Checking…'
+              : session.unsent
+                ? session.stuck
+                  ? `${session.unsent} not sent yet. Saved here, still trying`
+                  : `Saving ${session.unsent}…`
+                : app.pending
+                  ? `Saving ${app.pending}…`
+                  : 'All synced',
   );
-  const trouble = $derived(!session.savedHere || (session.stuck && session.unsent > 0));
+  const trouble = $derived(
+    session.localRead === false || !session.savedHere || (session.stuck && session.unsent > 0),
+  );
 </script>
 
 <svelte:window onkeydown={onKey} />
@@ -423,6 +430,7 @@
 
     <div class="grid">
       <div class="main">
+        {#if session.localRead === false}<Unsent {session} />{/if}
         <section class="clock card" aria-labelledby="clock-h">
           <div class="cl-top">
             <h2 id="clock-h" class="eyebrow">{periodLabel(clock.period, tournament)}</h2>
@@ -550,7 +558,7 @@
             {/if}
           </section>
         {:else if phase === 'ended' && !canNextGame}
-          <Unsent {session} />
+          {#if session.localRead !== false}<Unsent {session} />{/if}
           <a class="card done" href="/events/{event.id}/match/{tournament ? 'day' : 'summary'}">
             <strong class="grow"
               >{tournament ? 'See the tournament day' : 'See the match summary'}</strong

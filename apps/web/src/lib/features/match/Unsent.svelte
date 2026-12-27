@@ -1,7 +1,9 @@
-<!-- After full time: say plainly when this device still holds entries the server doesn't have. -->
+<!-- Say plainly when this device holds entries the server doesn't have, or when what's shown may not
+  be the whole log. -->
 <script lang="ts">
   import { app } from '#lib/data/app.svelte';
   import { plural } from '#lib/format';
+  import Button from '#lib/components/Button.svelte';
   import { IconWarn } from '#lib/icons';
   import type { MatchSession } from './session.svelte';
 
@@ -11,7 +13,17 @@
   const partial = $derived(session.loaded && !session.serverSeen && !app.demo);
 </script>
 
-{#if show}
+{#if session.localRead === false}
+  <div class="un" role="alert">
+    <IconWarn /><span
+      ><strong>Can't read the match log saved on this device.</strong>
+      {session.serverSeen
+        ? 'Entries that were never sent may be missing here.'
+        : 'This match may already have entries, so nothing here is certain yet. If this stays, close the app and open it again.'}
+      <Button size="sm" onclick={() => session.reread()}>Try again</Button></span
+    >
+  </div>
+{:else if show}
   <p class="un" role="status">
     <IconWarn /><span
       ><strong>{plural(session.unsent, 'entry', 'entries')} only on this device.</strong>

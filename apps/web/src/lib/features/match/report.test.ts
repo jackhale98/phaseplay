@@ -12,6 +12,7 @@ import {
   logRows,
   isFinal,
   matchStatus,
+  missingNote,
   penaltyMarks,
   reportSections,
   tallyRows,
@@ -196,6 +197,33 @@ it('every row of the full report has a cell for each column', () => {
       expect(s.cols).toHaveLength(s.head.length);
       for (const r of s.rows) expect(r).toHaveLength(s.head.length);
     }
+});
+
+it('a corrected stoppage has the same time in the table and in the log', () => {
+  const off = ev(10, { kind: 'time_off', reason: 'referee' });
+  const events = [
+    ev(0, { kind: 'period_start', period: 1 }),
+    off,
+    ev(10, { kind: 'time_on' }, 12),
+    ev(8, { kind: 'edit', supersedesId: off.id, gameMs: 8 * MIN }, 13),
+  ];
+  const src = source(events);
+  const table = reportSections(src).find((s) => s.title === 'Stoppages');
+  expect(table?.kind === 'table' && table.rows[0]!.slice(1, 2)).toEqual(['08:00']);
+  expect(logRows(src).find((r) => r.e.id === off.id)?.clock).toBe('08:00');
+});
+
+it('a copy that may lack entries says so in the spreadsheet', () => {
+  const missing = missingNote(false, true, 'Sat 14 Mar, 17:00');
+  const last = (m?: string) =>
+    logCsv({ ...source(full()), missing: m })
+      .trimEnd()
+      .split('\r\n')
+      .at(-1);
+  expect(last(missing)).toContain('without reaching the server');
+  expect(last('')).not.toContain('Note');
+  expect(missingNote(true, true, '')).toBe('');
+  expect(missingNote(true, false, '')).toContain("couldn't be read");
 });
 
 it('only calls it full time once the last whistle is recorded', () => {

@@ -13,8 +13,11 @@ const SAVE_WAIT_MS = 1000;
 
 export type MatchSyncDeps = {
   loadLocal(eventId: string): Promise<MatchEvent[]>;
-  /** Add to the copy on the device, never dropping what's already in it. Rejects if it can't. */
-  saveLocal(eventId: string, events: MatchEvent[]): Promise<void>;
+  /**
+   * Add to the copy on the device, never dropping what's already in it, and give back all of it.
+   * Rejects if it can't.
+   */
+  saveLocal(eventId: string, events: MatchEvent[]): Promise<MatchEvent[] | void>;
   /** Rejects when offline. */
   fetchServer(eventId: string): Promise<MatchEvent[]>;
   /** Queue events for upload (the outbox). `onSent` runs once the server has them. */
@@ -29,6 +32,8 @@ const confirmed = (e: MatchEvent): MatchEvent =>
 export class MatchSync {
   events: MatchEvent[] = [];
   serverSeen = false;
+  /** Whether the copy on the device has been read. False: it couldn't be, so there may be more. */
+  localSeen: boolean | null = null;
   /** The last write to the device worked, so closing the app loses nothing. */
   savedHere = true;
   private writes: Promise<void> = Promise.resolve();
@@ -50,9 +55,16 @@ export class MatchSync {
     await this.refresh();
   }
 
+  /** A log that can't be read is not an empty match: `localSeen` says which it was. */
   async loadLocal(): Promise<void> {
-    const local = await this.deps.loadLocal(this.eventId).catch(() => [] as MatchEvent[]);
-    this.set(mergeLogs(this.events, local));
+    try {
+      const local = await this.deps.loadLocal(this.eventId);
+      this.localSeen = true;
+      this.set(mergeLogs(this.events, local));
+    } catch {
+      this.localSeen = false;
+      this.onChange(this.events);
+    }
   }
 
   /** Merge the server log; re-queue local-only events that never made it into the outbox. */
@@ -106,7 +118,10 @@ export class MatchSync {
     this.writes = this.writes
       .then(() => this.deps.saveLocal(this.eventId, snapshot))
       .then(
-        () => true,
+        (stored) => {
+          if (stored) this.found(stored);
+          return true;
+        },
         () => false,
       )
       .then((ok) => {
@@ -115,6 +130,14 @@ export class MatchSync {
         this.onChange(this.events);
       });
     return this.writes;
+  }
+
+  /** What the device holds: entries from another tab, or ones it wouldn't give us before. */
+  private found(stored: MatchEvent[]) {
+    const all = mergeLogs(this.events, stored);
+    const news = all.length > this.events.length || !this.localSeen;
+    this.localSeen = true;
+    if (news) this.set(all);
   }
 
   private set(events: MatchEvent[]) {

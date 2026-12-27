@@ -21,6 +21,7 @@ import {
   clearMediaCaches,
   dropDraft,
   loadSnapshot,
+  steady,
   updateSnapshot,
   within,
   type OutboxEntry,
@@ -40,6 +41,8 @@ const SYNC_EVERY = 60_000;
 const MAX_SERVER_RETRIES = 6;
 /** After a dropped connection: try again this soon, doubling up to the sync interval. */
 const RETRY_FIRST_MS = 2000;
+/** A request that never answers mustn't hold the queue for ever: the match log is small. */
+const SEND_MAX_MS = { keep: 20_000, other: 60_000 };
 const VERSIONED_RESPONSE_KEYS: Record<string, VersionedEntity> = {
   event: 'events',
   sheet: 'sheets',
@@ -266,6 +269,8 @@ class AppState {
   private wakeTimer: ReturnType<typeof setTimeout> | null = null;
   /** `keep` writes already reported as refused: they're tried again, but said only once. */
   private refused = new Set<string>();
+  /** Sent, but the device wouldn't take them out of the queue: `seq`s not to send again. */
+  private done = new Set<number>();
   private retryMs = RETRY_FIRST_MS;
   /** entity:id → (version we sent → version the server returned) for our own writes. */
   private ownVersions: Record<string, Record<number, number>> = {};
@@ -387,15 +392,16 @@ class AppState {
     try {
       // Merge onto the stored server-confirmed snapshot (never onto optimistic/demo state),
       // so a rejected write can still be rolled back.
-      const prev = (await loadSnapshot(teamId).catch(() => undefined)) ?? null;
+      const prev = (await steady(() => loadSnapshot(teamId)).catch(() => undefined)) ?? null;
       const since = needsFullSync(prev) ? 0 : (prev?.cursor ?? 0);
       const res = await api<SyncResponse>(
         v1(`/teams/${teamId}/sync?since=${since}&caps=proposals`),
       );
       let merged = mergeSync(prev, res);
-      await updateSnapshot(teamId, (stored) => (merged = keepNewer(prev, stored, merged))).catch(
-        (e) => console.warn('Could not cache team data', e),
-      );
+      const fresh = merged;
+      await steady(() =>
+        updateSnapshot(teamId, (stored) => (merged = keepNewer(prev, stored, fresh))),
+      ).catch((e) => console.warn('Could not cache team data', e));
       await this.show(teamId, merged);
       if (this.teamId === teamId) theme.applyTeam(merged.team.colors);
       status(this.pending ? 'pending' : 'synced');
@@ -417,7 +423,7 @@ class AppState {
     let next: TeamSnapshot | undefined;
     do {
       added = this.added;
-      const stored = (await loadSnapshot(teamId).catch(() => undefined)) ?? fallback;
+      const stored = (await steady(() => loadSnapshot(teamId)).catch(() => undefined)) ?? fallback;
       next = stored && (await this.withPending(stored));
     } while (added !== this.added);
     if (next && n === this.shows && this.teamId === teamId) this.snap = next;
@@ -477,17 +483,36 @@ class AppState {
     return this.demo ? applyOps(pending, this.demoOps) : pending;
   }
 
-  private async outbox(teamId?: string): Promise<OutboxEntry[]> {
-    try {
+  /** The queue as stored. Rejects when the device can't say, which isn't the same as empty. */
+  private async queued(teamId?: string): Promise<OutboxEntry[]> {
+    const all = await steady(async () => {
       const d = await db();
-      return teamId ? await d.getAllFromIndex('outbox', 'team', teamId) : await d.getAll('outbox');
+      return teamId ? d.getAllFromIndex('outbox', 'team', teamId) : d.getAll('outbox');
+    });
+    return all.filter((e) => e.seq === undefined || !this.done.has(e.seq));
+  }
+  private outbox(teamId?: string): Promise<OutboxEntry[]> {
+    return this.queued(teamId).catch(() => []);
+  }
+
+  /** Take an entry out of the queue. If the device won't, it's remembered and never sent again. */
+  private async unqueue(seq: number | undefined) {
+    if (seq === undefined) return;
+    this.done.add(seq);
+    try {
+      await steady(async () => (await db()).delete('outbox', seq));
+      this.done.delete(seq);
     } catch {
-      return [];
+      /* `flush` tries again */
     }
   }
 
   private async countPending() {
-    this.pending = (await this.outbox()).length;
+    try {
+      this.pending = (await this.queued()).length;
+    } catch {
+      return; // unknown: what was waiting still is
+    }
     if (this.pending && this.status === 'synced') this.status = 'pending';
   }
 
@@ -516,23 +541,18 @@ class AppState {
    */
   async ownVersion(entity: VersionedEntity, id: string, v: number): Promise<number> {
     const key = `${entity}:${id}`;
-    const chain = {
-      ...(await kv.get<Record<number, number>>(`own:${key}`)),
-      ...this.ownVersions[key],
-    };
+    const chain = { ...(await this.storedOwn(key)), ...this.ownVersions[key] };
     for (let to = chain[v]; to !== undefined && to > v; to = chain[v]) v = to;
     return v;
   }
   private async recordOwn(entity: VersionedEntity, id: string, from: number, to: number) {
     const key = `${entity}:${id}`;
-    const chain = {
-      ...(await kv.get<Record<number, number>>(`own:${key}`)),
-      ...this.ownVersions[key],
-      [from]: to,
-    };
+    const chain = { ...(await this.storedOwn(key)), ...this.ownVersions[key], [from]: to };
     this.ownVersions[key] = chain;
-    await kv.set(`own:${key}`, chain);
+    await within(kv.set(`own:${key}`, chain)).catch(() => {});
   }
+  private storedOwn = (key: string) =>
+    within(kv.get<Record<number, number>>(`own:${key}`)).catch(() => undefined);
 
   /**
    * Queue a write. The optimistic ops apply now; the request is sent by the outbox (with
@@ -586,8 +606,14 @@ class AppState {
       this.snap = applyOps(this.snap, full.optimistic);
     this.adding.add(full);
     try {
-      const add = db().then((d) => d.add('outbox', full));
-      await (full.keep ? within(add) : add);
+      if (full.keep)
+        await steady(async () => {
+          const tx = (await db()).transaction('outbox', 'readwrite');
+          // Safe to repeat: the first try may have been stored after all.
+          if (!(await tx.store.getAll()).some((x) => x.id === full.id)) await tx.store.add(full);
+          await tx.done;
+        });
+      else await (await db()).add('outbox', full);
     } catch {
       // No IndexedDB (private mode): send directly.
       await this.send(full);
@@ -604,8 +630,8 @@ class AppState {
 
   /** Remove a queued entry that hasn't been sent yet (instant undo). Returns true if it was found. */
   async cancel(id: string): Promise<boolean> {
+    const all = await this.queued();
     const d = await db();
-    const all = await d.getAll('outbox');
     const e = all.find((x) => x.id === id);
     if (!e?.seq || this.sending === id) return false;
     await d.delete('outbox', e.seq);
@@ -634,14 +660,22 @@ class AppState {
     }
     this.flushing = true;
     this.flushAgain = false;
+    let ran = false;
     const run = async () => {
+      ran = true;
       try {
+        for (const seq of [...this.done]) await this.unqueue(seq);
         // `keep` entries (the match log) and the rest don't wait for each other: a log the server
         // can't take must not hold up a team edit, nor an edit's undo window the log.
         let keepDown = false;
         let restDown = false;
         for (;;) {
-          const entries = (await this.outbox()).sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+          const entries = await this.queued().catch(() => null);
+          if (!entries) {
+            if (this.pending) this.retryLater();
+            break;
+          }
+          entries.sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
           const first = entries.find((x) => !x.keep); // these go strictly in order
           const can = entries.filter((x) => (x.keep ? !keepDown : x === first && !restDown));
           const now = Date.now();
@@ -663,8 +697,12 @@ class AppState {
         if (this.flushAgain) void this.flush();
       }
     };
-    if ('locks' in navigator) await navigator.locks.request('pp-outbox', run);
-    else await run();
+    try {
+      if ('locks' in navigator) await navigator.locks.request('pp-outbox', run);
+      else await run();
+    } finally {
+      if (!ran) this.flushing = false; // the lock was refused: don't look busy for ever
+    }
   }
 
   /** Flush again when the next waiting entry is due. */
@@ -675,7 +713,7 @@ class AppState {
 
   /** The connection dropped: try again soon, without waiting for another tap. */
   private retryLater() {
-    if (this.retryTimer) clearTimeout(this.retryTimer);
+    if (this.retryTimer) return; // already going to
     this.retryTimer = setTimeout(() => {
       this.retryTimer = null;
       void this.flush();
@@ -687,11 +725,10 @@ class AppState {
   private async dropLater(e: OutboxEntry, o: Outcome, only: (x: OutboxEntry) => boolean) {
     const vo = e.versionOf;
     if (!vo) return;
-    const d = await db().catch(() => null);
     for (const x of await this.outbox(e.teamId)) {
       if (x.seq === undefined || x.id === e.id || !only(x)) continue;
       if (x.versionOf?.entity !== vo.entity || x.versionOf.id !== vo.id) continue;
-      await d?.delete('outbox', x.seq);
+      await this.unqueue(x.seq);
       this.settle(x.id, o);
     }
   }
@@ -702,28 +739,30 @@ class AppState {
    * Returns undefined if the entry is no longer queued.
    */
   private async markTried(e: OutboxEntry, version: number): Promise<OutboxEntry | undefined> {
-    if (e.seq === undefined || !e.versionOf) return e;
-    const { entity, id } = e.versionOf;
+    const { seq, versionOf: vo } = e;
+    if (seq === undefined || !vo) return e;
     try {
-      const row = (await loadSnapshot(e.teamId))?.rows[entity]?.[id];
-      const tried = !(row && row.version === version && holds(row, e.expect ?? e.body));
-      const tx = (await db()).transaction('outbox', 'readwrite');
-      const queued = await tx.store.get(e.seq);
-      const next = queued && { ...queued, tried };
-      if (next) await tx.store.put(next);
-      await tx.done;
-      return next;
+      return await steady(async () => {
+        const row = (await loadSnapshot(e.teamId))?.rows[vo.entity]?.[vo.id];
+        const tried = !(row && row.version === version && holds(row, e.expect ?? e.body));
+        const tx = (await db()).transaction('outbox', 'readwrite');
+        const queued = await tx.store.get(seq);
+        const next = queued && { ...queued, tried };
+        if (next) await tx.store.put(next);
+        await tx.done;
+        return next;
+      });
     } catch {
       return e;
     }
   }
 
-  /** Send one entry. Returns false when the queue should pause (offline/backoff). */
+  /**
+   * Send one entry. Returns false when the queue should pause (offline/backoff). Every step ends,
+   * even if storage or the server never answers: nothing else is sent until this returns.
+   */
   private async send(e: OutboxEntry): Promise<boolean> {
-    const d = await db().catch(() => null);
-    const drop = async () => {
-      if (e.seq !== undefined) await d?.delete('outbox', e.seq);
-    };
+    const drop = () => this.unqueue(e.seq);
     let ifMatch: number | null = null;
     if (e.versionOf && e.baseVersion !== undefined) {
       // Follow our own earlier successful writes to this row (chained edits), nothing else.
@@ -731,7 +770,10 @@ class AppState {
       ifMatch = (await this.ownVersion(entity, id, e.baseVersion ?? 0)) || null;
     } else if (e.versionOf) {
       // Entries queued by an older app version: resolve from the cache as before.
-      const s = e.teamId === this.snap?.teamId ? this.snap : await d?.get('teams', e.teamId);
+      const s =
+        e.teamId === this.snap?.teamId
+          ? this.snap
+          : await steady(() => loadSnapshot(e.teamId)).catch(() => undefined);
       const row = (
         s?.rows[e.versionOf.entity] as Record<string, { version?: number }> | undefined
       )?.[e.versionOf.id];
@@ -748,7 +790,8 @@ class AppState {
         await this.recordOwn(e.versionOf.entity, e.versionOf.id, ifMatch ?? 0, version);
       await drop();
       this.sending = null;
-      if (e.draft) await dropDraft(e.draft).catch(() => {});
+      const { draft } = e;
+      if (draft) await steady(() => dropDraft(draft)).catch(() => {});
       await this.absorb(e.teamId, res, e);
       this.settle(e.id, 'sent');
       return true;
@@ -768,6 +811,7 @@ class AppState {
         method: e.method,
         body: e.body,
         ifMatch,
+        signal: AbortSignal.timeout?.(e.keep ? SEND_MAX_MS.keep : SEND_MAX_MS.other),
       });
       return await landed(res);
     } catch (err) {
@@ -795,7 +839,8 @@ class AppState {
           return true;
         }
         const backoff = Math.min(60_000, 1000 * 2 ** attempts) * (0.75 + Math.random() * 0.5);
-        await d?.put('outbox', { ...e, attempts, nextAt: Date.now() + backoff });
+        const later = { ...e, attempts, nextAt: Date.now() + backoff };
+        await steady(async () => (await db()).put('outbox', later)).catch(() => {});
         this.status = 'error';
         return false;
       }
@@ -853,16 +898,17 @@ class AppState {
 
   /** Fold a write's response (e.g. a new version) into the stored snapshot. */
   private async absorb(teamId: string, res: Record<string, unknown> | null, e: OutboxEntry) {
-    const next = await updateSnapshot(
-      teamId,
-      (stored) => stored && applyLanded(stored, e.optimistic ?? [], res),
+    const next = await steady(() =>
+      updateSnapshot(teamId, (stored) => stored && applyLanded(stored, e.optimistic ?? [], res)),
     ).catch(() => undefined);
     if (next) await this.show(teamId, next);
   }
 
   async putRow(teamId: string, entity: keyof TeamSnapshot['rows'], key: string, value: unknown) {
     const put: Optimistic[] = [{ op: 'put', entity, key, value }];
-    await updateSnapshot(teamId, (stored) => stored && applyOps(stored, put)).catch(() => {});
+    await steady(() => updateSnapshot(teamId, (stored) => stored && applyOps(stored, put))).catch(
+      () => {},
+    );
     if (this.snap?.teamId === teamId) this.snap = applyOps(this.snap, put);
   }
 

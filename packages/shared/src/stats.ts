@@ -18,7 +18,7 @@ import {
   type MatchEvent,
   type ScoreType,
 } from './match';
-import { matchLineup, reduceDay } from './match-day';
+import { lastPlayed, matchLineup, reduceDay } from './match-day';
 import {
   ALL_LANE,
   blockMinutes,
@@ -282,7 +282,7 @@ export function matchLine(input: {
   const eff = effectiveLog(log);
   const recorded = eff.some((e) => e.payload.kind === 'period_start');
   // Reduce at the last recorded moment, so an unfinished log never keeps a clock running.
-  const at = log.reduce((m, e) => Math.max(m, e.wallAt), 0);
+  const at = lastPlayed(log, cfg);
   const tournament = event.type === 'tournament';
   const whole = reduceMatch(log, cfg, at);
   // Each game of a day settles at its own last entry, so a game left without full time never

@@ -14,7 +14,7 @@
   } from '@phaseplay/shared';
   import { app } from '#lib/data/app.svelte';
   import { memberName } from '#lib/data/selectors';
-  import { day as fmtDay, fullDay, ymd } from '#lib/format';
+  import { day as fmtDay, fullDay, time, ymd } from '#lib/format';
   import { download, shareOrDownload, copyImage } from '#lib/share';
   import { toasts } from '#lib/stores/toast.svelte';
   import Button from '#lib/components/Button.svelte';
@@ -29,6 +29,7 @@
     isFinal,
     logCsv,
     matchStatus,
+    missingNote,
     penaltyMarks,
     rate,
     reportSections,
@@ -238,10 +239,10 @@
     game: v.tournament ? gameNo : null,
     unfinished: g.unfinished,
   });
-  async function pdf() {
+  type Source = typeof source & { missing: string };
+  async function pdf(src: Source) {
     const team = v.snap?.team;
     if (!team || !event) return;
-    const src = $state.snapshot(source) as typeof source;
     const [{ renderMatchDocument }, crest] = await Promise.all([
       import('@phaseplay/diagram/export/match-document'),
       loadCrest(team),
@@ -251,16 +252,22 @@
       subtitle: [event.title, v.tournament ? `Game ${gameNo}` : null, event.locationName]
         .filter(Boolean)
         .join(' · '),
+      notice: src.missing,
       sections: reportSections(src),
     });
   }
   async function save(kind: 'pdf' | 'csv') {
     busy = kind;
     try {
+      // It may be sent on as the record of the match: have all of it, or say what it lacks.
+      const upToDate = await v.session.upToDate();
+      const at = `${fullDay(Date.now(), source.tz)}, ${time(Date.now(), source.tz)}`;
+      const missing = missingNote(upToDate, v.session.localRead, at);
+      const src = { ...($state.snapshot(source) as typeof source), missing };
       const blob =
         kind === 'pdf'
-          ? await pdf()
-          : new Blob([logCsv(source)], {
+          ? await pdf(src)
+          : new Blob([logCsv(src)], {
               type: 'text/csv',
             }); /* exactly this, or Android won't share it */
       if (!blob || !event || !snap) return;
@@ -375,6 +382,8 @@
 
       {#if !v.session.loaded}
         <p class="subtle">Loading the match log…</p>
+      {:else if !s.log.length && v.session.localRead === false && !v.session.serverSeen}
+        <Unsent session={v.session} />
       {:else if !s.log.length}
         <EmptyState
           title="Nothing recorded yet"

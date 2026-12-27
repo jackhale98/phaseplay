@@ -105,10 +105,7 @@
           },
           id,
           true,
-        ).catch((err: unknown) => {
-          createdId = null;
-          throw err;
-        });
+        );
       const list = await drafts.save('drill', id);
       if (list) await applyList('drill', id, list);
       // Details changed since an attempt that got as far as creating it, and sharing.

@@ -333,7 +333,9 @@ function walkClock(log: MatchEvent[], halfMs: number, until = Infinity) {
       runStart = e.wallAt;
       accumulated = 0;
       firstStart ??= e.wallAt;
-    } else if (p.kind === 'period_end' && inPeriod && cur) {
+    } else if (p.kind === 'period_end' && inPeriod && cur && p.period >= cur.period) {
+      // Not one for an earlier period: a phone that missed the restart can still send that. A later
+      // one does end it (the half-time entries were removed).
       // A whistle tapped late (or early) is put right by correcting its time in the log.
       accumulated = e.timeCorrected
         ? Math.max(0, e.gameMs - base(p.period, halfMs))
@@ -350,7 +352,7 @@ function walkClock(log: MatchEvent[], halfMs: number, until = Infinity) {
         reason: p.reason,
         startWall: e.wallAt,
         endWall: null,
-        gameMs: base(cur.period, halfMs) + accumulated,
+        gameMs: e.timeCorrected ? e.gameMs : base(cur.period, halfMs) + accumulated,
         period: cur.period,
       });
     } else if (p.kind === 'time_on' && inPeriod && timeOff) {

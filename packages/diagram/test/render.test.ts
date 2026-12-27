@@ -347,6 +347,19 @@ describe('match document (PDF)', () => {
     for (const c of drawn.flat()) expect(c.args[2] as number).toBeLessThan(842);
   });
 
+  it('puts a warning about the whole report above everything else', () => {
+    const { ctx } = mockContext();
+    const first = (notice?: string) => {
+      const m = mockContext();
+      for (const op of layoutMatchDocument(ctx, { ...doc(3), notice })[0]!) op(m.ctx);
+      return m.calls.filter((c) => c.name === 'fillText');
+    };
+    const drawn = first('Some may be missing.');
+    const y = (t: string) => drawn.find((c) => c.args[0] === t)?.args[2] as number;
+    expect(y('Some may be missing.')).toBeLessThan(y('Match log'));
+    expect(first().some((c) => c.args[0] === 'Some may be missing.')).toBe(false);
+  });
+
   it('writes a PDF whose cross-reference table points at its objects', async () => {
     const { factory } = mockFactory();
     const blob = await renderMatchDocument(doc(3), { factory });
