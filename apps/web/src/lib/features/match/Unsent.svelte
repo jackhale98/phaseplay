@@ -22,7 +22,11 @@
         ? 'Entries that were never sent may be missing here.'
         : 'This match may already have entries.'}
       If this stays, close the app and open it again.
-      {#if start && !session.startAnyway}Only start anyway if nothing was recorded on this phone.{/if}
+      {#if start && !session.startAnyway}
+        {session.events.length
+          ? 'Before starting anyway, check the score and the half are right.'
+          : 'Only start anyway if nothing was recorded on this phone.'}
+      {/if}
       <span class="do">
         <Button size="sm" onclick={() => session.reread()}>Try again</Button>
         {#if start && !session.startAnyway}

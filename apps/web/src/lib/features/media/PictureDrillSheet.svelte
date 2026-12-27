@@ -12,12 +12,10 @@
     DRILL_CATEGORIES,
     DRILL_CATEGORY_LABELS,
     MEDIA_PER_DRILL,
-    uuidv7,
     type ContactLevel,
     type DrillCategory,
     type Visibility,
   } from '@phaseplay/shared';
-  import { ApiError } from '#lib/api';
   import { app } from '#lib/data/app.svelte';
   import { toasts } from '#lib/stores/toast.svelte';
   import Sheet from '#lib/components/Sheet.svelte';
@@ -27,7 +25,8 @@
   import { createDrill, patchDrill } from '#lib/features/plays/actions.svelte';
   import PagesEditor from './PagesEditor.svelte';
   import { Drafts } from './drafts.svelte';
-  import { applyList, discardEmpty } from './upload';
+  import { Attempt } from './attempt';
+  import { applyList, uploadError } from './upload';
 
   let { open = $bindable(false) }: { open: boolean } = $props();
 
@@ -41,16 +40,11 @@
   let error = $state<string | null>(null);
   let titleError = $state<string | null>(null);
   let saving = $state(false);
-  /**
-   * The drill this sheet is making. It keeps its id until everything is in, so saving again carries
-   * on where a failed attempt stopped; `created` once the server has said it has it.
-   */
-  let createdId: string | null = null;
-  let created = false;
+  let attempt: Attempt | null = null;
 
   $effect(() => {
     if (!open) return;
-    untrack(() => {
+    const mine = untrack(() => {
       drafts.dispose();
       drafts = new Drafts(MEDIA_PER_DRILL);
       drafts.snapshot();
@@ -62,16 +56,17 @@
       description = '';
       error = null;
       titleError = null;
-      createdId = null;
-      created = false;
+      saving = false; // an earlier opening's save may still be winding up
+      return (attempt = new Attempt('drill', drafts));
     });
-    return () => untrack(closed);
+    return () => untrack(() => mine.close());
   });
   onDestroy(() => drafts.dispose());
 
   async function save(e: SubmitEvent) {
     e.preventDefault();
-    if (saving) return;
+    const mine = attempt;
+    if (saving || !mine) return;
     error = null;
     const name = title.trim();
     titleError = name ? null : 'Give the drill a name';
@@ -89,10 +84,10 @@
       defaultDurationMin: Math.min(120, Math.max(1, Math.round(minutes ?? 10))),
       description: description.trim(),
     };
+    const share = visibility;
+    const { id, again } = mine.begin();
     try {
-      const again = !!createdId;
-      const id = (createdId ??= uuidv7());
-      if (!created)
+      if (!mine.created)
         await createDrill(
           {
             ...fields,
@@ -111,38 +106,28 @@
           id,
           true,
         );
-      created = true;
-      if (!open) return;
-      const list = await drafts.save('drill', id);
+      mine.created = true;
+      if (mine.closed) return;
+      const list = await mine.drafts.save('drill', id);
       if (list) await applyList('drill', id, list);
       // The details may have changed since an attempt that got as far as creating it. And sharing.
-      const patch = { ...(again ? fields : {}), ...(visibility === 'team' ? { visibility } : {}) };
+      const patch = {
+        ...(again ? fields : {}),
+        ...(share === 'team' ? { visibility: share } : {}),
+      };
       if (Object.keys(patch).length) await patchDrill(id, patch, 'Drill');
       toasts.success('Drill saved');
-      createdId = null;
-      if (!open) return;
+      mine.done();
+      if (mine.closed) return;
       open = false;
       await goto(`/drills/${id}`);
     } catch (err) {
-      if ((err as Error).name === 'AbortError') error = 'Upload cancelled.';
-      else if (err instanceof ApiError) error = err.message;
-      else error = (err as Error).message || 'Something went wrong. Try again.';
-      if (createdId && drafts.latest) await applyList('drill', createdId, drafts.latest);
+      if (!mine.closed) error = uploadError(err);
+      if (mine.drafts.latest) await applyList('drill', id, mine.drafts.latest);
     } finally {
-      saving = false;
-      if (!open) await dropEmpty();
+      if (!mine.closed) saving = false;
+      await mine.end();
     }
-  }
-
-  /** Closed with nothing uploaded: don't leave an empty drill behind. */
-  function closed() {
-    drafts.cancelAll();
-    if (!saving) void dropEmpty(); // otherwise once that has stopped
-  }
-  async function dropEmpty() {
-    const id = createdId;
-    createdId = null;
-    if (id) await discardEmpty('drill', id);
   }
 </script>
 

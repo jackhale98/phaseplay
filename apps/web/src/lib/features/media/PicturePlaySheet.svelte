@@ -12,12 +12,11 @@
     PLAY_CATEGORIES,
     PLAY_CATEGORY_LABELS,
     picturePlaceholder,
-    uuidv7,
     type PlayCategory,
     type PlayMeta,
     type Visibility,
   } from '@phaseplay/shared';
-  import { api, ApiError } from '#lib/api';
+  import { api } from '#lib/api';
   import { app } from '#lib/data/app.svelte';
   import { teamPath } from '#lib/data/actions';
   import { toasts } from '#lib/stores/toast.svelte';
@@ -29,7 +28,8 @@
   import { rememberPlay } from '#lib/features/plays/persist';
   import PagesEditor from './PagesEditor.svelte';
   import { Drafts } from './drafts.svelte';
-  import { applyList, discardEmpty } from './upload';
+  import { Attempt } from './attempt';
+  import { applyList, uploadError } from './upload';
 
   type Props = { open: boolean; play?: PlayMeta | null };
   let { open = $bindable(false), play = null }: Props = $props();
@@ -44,16 +44,11 @@
   let error = $state<string | null>(null);
   let titleError = $state<string | null>(null);
   let saving = $state(false);
-  /**
-   * The new play this sheet is making. It keeps its id until everything is in, so saving again
-   * carries on where a failed attempt stopped; `created` once the server has said it has it.
-   */
-  let createdId: string | null = null;
-  let created = false;
+  let attempt: Attempt | null = null;
 
   $effect(() => {
     if (!open) return;
-    untrack(() => {
+    const mine = untrack(() => {
       drafts.dispose();
       drafts = new Drafts(MEDIA_PER_PLAY, play?.media ?? []);
       drafts.snapshot();
@@ -65,10 +60,10 @@
       description = play?.description ?? '';
       error = null;
       titleError = null;
-      createdId = null;
-      created = false;
+      saving = false; // an earlier opening's save may still be winding up
+      return (attempt = new Attempt('play', drafts));
     });
-    return () => untrack(closed);
+    return () => untrack(() => mine.close());
   });
   onDestroy(() => drafts.dispose());
 
@@ -85,7 +80,8 @@
 
   async function save(e: SubmitEvent) {
     e.preventDefault();
-    if (saving) return;
+    const mine = attempt;
+    if (saving || !mine) return;
     error = null;
     const t = title.trim();
     titleError = t ? null : 'Give the play a name';
@@ -114,10 +110,11 @@
       format,
       description: description.trim() || null,
     };
+    const before = play;
+    const share = visibility;
+    const { id, again } = before ? { id: before.id, again: false } : mine.begin();
     try {
-      const again = !!createdId;
-      const id = play?.id ?? (createdId ??= uuidv7());
-      if (!play && !created) {
+      if (!before && !mine.created) {
         await api(teamPath('/plays'), {
           method: 'POST',
           body: {
@@ -143,12 +140,11 @@
         };
         await app.putRow(app.teamId!, 'plays', id, meta);
         rememberPlay({ ...meta, data: picturePlaceholder(id, fields.title, format) });
-        created = true;
-        if (!open) return;
+        mine.created = true;
+        if (mine.closed) return;
       }
-      const list = await drafts.save('play', id);
+      const list = await mine.drafts.save('play', id);
       if (list) await applyList('play', id, list);
-      const before = play;
       const changed =
         !before ||
         before.title !== fields.title ||
@@ -156,25 +152,25 @@
         before.format !== fields.format ||
         (before.description ?? null) !== fields.description ||
         before.tags.join(',') !== fields.tags.join(',') ||
-        before.visibility !== visibility;
-      if (before && changed) await patchPlay(id, { ...fields, visibility }, 'Play details');
+        before.visibility !== share;
+      if (before && changed) await patchPlay(id, { ...fields, visibility: share }, 'Play details');
       // The details may have changed since an attempt that got as far as creating it. And sharing.
-      const patch = { ...(again ? fields : {}), ...(visibility === 'team' ? { visibility } : {}) };
+      const patch = {
+        ...(again ? fields : {}),
+        ...(share === 'team' ? { visibility: share } : {}),
+      };
       if (!before && Object.keys(patch).length) await patchPlay(id, patch, 'Play details');
       toasts.success(before ? 'Play updated' : 'Picture play saved');
-      createdId = null;
-      if (!open) return;
+      mine.done();
+      if (mine.closed) return;
       open = false;
       if (!before) await goto(`/plays/${id}`);
     } catch (err) {
-      if ((err as Error).name === 'AbortError') error = 'Upload cancelled.';
-      else if (err instanceof ApiError) error = err.message;
-      else error = (err as Error).message || 'Something went wrong. Try again.';
-      const id = play?.id ?? createdId;
-      if (id && drafts.latest) await applyList('play', id, drafts.latest);
+      if (!mine.closed) error = uploadError(err);
+      if (mine.drafts.latest) await applyList('play', id, mine.drafts.latest);
     } finally {
-      saving = false;
-      if (!open) await dropEmpty();
+      if (!mine.closed) saving = false;
+      await mine.end();
     }
   }
 
@@ -184,17 +180,6 @@
       return;
     }
     open = false;
-  }
-
-  /** Closed with nothing uploaded: don't leave an empty play behind. */
-  function closed() {
-    drafts.cancelAll();
-    if (!saving) void dropEmpty(); // otherwise once that has stopped
-  }
-  async function dropEmpty() {
-    const id = createdId;
-    createdId = null;
-    if (id) await discardEmpty('play', id);
   }
 </script>
 

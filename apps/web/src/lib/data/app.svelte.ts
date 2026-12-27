@@ -850,7 +850,7 @@ class AppState {
       if (err.retryable) {
         if (e.seq === undefined) {
           // Private mode: there's no queue to keep it in.
-          if (!e.keep) toasts.error(`${e.label} didn't save: ${err.message}`);
+          if (!e.keep && !e.quiet) toasts.error(`${e.label} didn't save: ${err.message}`);
           this.settle(e.id, 'failed');
           return false;
         }

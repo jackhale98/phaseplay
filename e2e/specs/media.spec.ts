@@ -342,6 +342,116 @@ for (const kind of ['play', 'drill'] as const)
     await expect(page.getByRole('link', { name: /(Two|Both) pictures/ })).toHaveCount(1);
   });
 
+for (const kind of ['play', 'drill'] as const) {
+  const list = kind === 'play' ? '/playbook' : '/playbook?tab=drills';
+  const openUpload = async (page: Page, name: string, pictures: string[]) => {
+    await page
+      .getByRole('button', { name: `Upload a ${kind}` })
+      .first()
+      .click();
+    const sheet = page.getByRole('dialog', { name: `Upload a ${kind}` });
+    await sheet.getByLabel('Name', { exact: true }).fill(name);
+    await sheet.locator('input[type="file"]').setInputFiles(pictures);
+    await expect(sheet.getByText(/800×500 · \d+ KB/)).toHaveCount(pictures.length, {
+      timeout: 15_000,
+    });
+    return sheet;
+  };
+  /** Titles the server has. */
+  const saved = async (team: TeamFixture) => {
+    const r = await team.owner.api.get(`/api/v1/teams/${team.teamId}/sync`);
+    const rows = (
+      (await r.json()) as Record<string, { title: string; deletedAt: number | null }[]>
+    )[`${kind}s`]!;
+    return rows.filter((x) => !x.deletedAt).map((x) => x.title);
+  };
+
+  test(`a picture taken out after a ${kind} upload broke off stays out`, async ({ page, team }) => {
+    await openTeam(page, team.teamId, list);
+    const sheet = await openUpload(page, 'One of three', [asset(1), asset(2), asset(1)]);
+    let n = 0;
+    await page.route(`**/${kind}s/*/media`, async (r) => {
+      if (r.request().method() !== 'POST' || ++n !== 2) return r.fallback();
+      await r.fetch(); // the second lands, but its answer never gets back
+      await r.abort();
+    });
+    await sheet.getByRole('button', { name: `Save ${kind}` }).click();
+    await expect(sheet.getByRole('alert')).toBeVisible();
+    // The first two are on the server; only the third is wanted.
+    await sheet.getByRole('button', { name: /^Remove (page|photo) 1$/ }).click();
+    await sheet.getByRole('button', { name: /^Remove (page|photo) 1$/ }).click();
+    await sheet.getByRole('button', { name: `Save ${kind}` }).click();
+    await expect(page).toHaveURL(new RegExp(`/${kind}s/[^/?]+$`), { timeout: 20_000 });
+    const id = page.url().split('/').pop()!;
+    const r = await team.owner.api.get(`/api/v1/teams/${team.teamId}/${kind}s/${id}`);
+    const row = ((await r.json()) as Record<string, { media: unknown[] }>)[kind]!;
+    expect(row.media).toHaveLength(1);
+  });
+
+  test(`leaving the page while a ${kind} is saved leaves nothing behind`, async ({
+    page,
+    team,
+  }) => {
+    await openTeam(page, team.teamId, list);
+    // Before the server has answered, and with the first picture on its way.
+    for (const at of [`**/${kind}s`, `**/${kind}s/*/media`]) {
+      await openUpload(page, 'Left behind', [asset(1)]);
+      let go = () => {};
+      const held = new Promise<void>((r) => (go = r));
+      let asked = false;
+      await page.route(at, async (r) => {
+        if (r.request().method() !== 'POST') return r.fallback();
+        asked = true;
+        await held;
+        await r.fallback().catch(() => {}); // it may have been cancelled
+      });
+      await page.getByRole('button', { name: `Save ${kind}` }).click();
+      await expect.poll(() => asked).toBe(true);
+      const gone = page.waitForRequest((r) => r.method() === 'DELETE');
+      await page
+        .locator('a[href="/schedule"]')
+        .first()
+        .evaluate((a: HTMLElement) => a.click());
+      await expect(page).toHaveURL(/\/schedule/);
+      go();
+      await gone;
+      await expect.poll(() => saved(team)).not.toContain('Left behind');
+      await expect(page).toHaveURL(/\/schedule/); // and isn't pulled away
+      await page.unroute(at);
+      await page.goto(list);
+    }
+  });
+
+  test(`opening the sheet again doesn't pick up an earlier ${kind}'s save`, async ({
+    page,
+    team,
+  }) => {
+    await openTeam(page, team.teamId, list);
+    let go = () => {};
+    const held = new Promise<void>((r) => (go = r));
+    let n = 0;
+    await page.route(`**/${kind}s`, async (r) => {
+      if (r.request().method() === 'POST' && ++n === 1) await held;
+      return r.fallback();
+    });
+    const first = await openUpload(page, 'First go', [asset(1)]);
+    await first.getByRole('button', { name: `Save ${kind}` }).click();
+    await expect.poll(() => n).toBe(1);
+    await first.getByRole('button', { name: 'Close' }).click();
+    await expect(first).toBeHidden();
+    const second = await openUpload(page, 'Second go', [asset(2)]);
+    const gone = page.waitForRequest((r) => r.method() === 'DELETE');
+    go();
+    await gone;
+    await expect(second.getByLabel('Name', { exact: true })).toHaveValue('Second go');
+    await second.getByRole('button', { name: `Save ${kind}` }).click();
+    await expect(page).toHaveURL(new RegExp(`/${kind}s/[^/?]+$`), { timeout: 20_000 });
+    await expect(page.getByRole('heading', { name: 'Second go' })).toBeVisible();
+    await expect.poll(() => saved(team)).toContain('Second go');
+    await expect.poll(() => saved(team)).not.toContain('First go');
+  });
+}
+
 test('a viewed picture play reopens offline', async ({ page, context, team }, info) => {
   const { id } = await apiPicturePlay(team, 'team', 'Field day exit');
   await openTeam(page, team.teamId, '/playbook');

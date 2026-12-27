@@ -2,7 +2,6 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
   import { MEDIA_PER_DRILL, type DrillMeta } from '@phaseplay/shared';
-  import { ApiError } from '#lib/api';
   import { app } from '#lib/data/app.svelte';
   import { toasts } from '#lib/stores/toast.svelte';
   import Sheet from '#lib/components/Sheet.svelte';
@@ -10,7 +9,7 @@
   import { IconOffline } from '#lib/icons';
   import PagesEditor from './PagesEditor.svelte';
   import { Drafts } from './drafts.svelte';
-  import { applyList } from './upload';
+  import { applyList, uploadError } from './upload';
 
   type Props = { open: boolean; drill: DrillMeta };
   let { open = $bindable(false), drill }: Props = $props();
@@ -25,6 +24,7 @@
       drafts = new Drafts(MEDIA_PER_DRILL, drill.media ?? []);
       drafts.snapshot();
       error = null;
+      saving = false; // an earlier opening's save may still be winding up
     });
   });
   onDestroy(() => drafts.dispose());
@@ -46,18 +46,18 @@
       return;
     }
     saving = true;
+    // Closed and opened again meanwhile: the sheet belongs to the next opening.
+    const mine = drafts;
     try {
-      const list = await drafts.save('drill', drill.id);
+      const list = await mine.save('drill', drill.id);
       if (list) await applyList('drill', drill.id, list);
       if (list) toasts.success('Photos saved');
-      open = false;
+      if (mine === drafts) open = false;
     } catch (err) {
-      if (drafts.latest) await applyList('drill', drill.id, drafts.latest);
-      if ((err as Error).name === 'AbortError') error = 'Upload cancelled.';
-      else if (err instanceof ApiError) error = err.message;
-      else error = (err as Error).message || 'Something went wrong. Try again.';
+      if (mine.latest) await applyList('drill', drill.id, mine.latest);
+      if (mine === drafts) error = uploadError(err);
     } finally {
-      saving = false;
+      if (mine === drafts) saving = false;
     }
   }
 </script>

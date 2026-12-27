@@ -57,7 +57,10 @@ export class Drafts {
     return this.items.some((d) => !d.remote) || this.dirtyRemote;
   }
   private initial = '';
-  /** Server images (id → caption) as last loaded or saved, to send only real changes. */
+  /**
+   * Images the server has, or may have (id → caption), to send only real changes. One that was sent
+   * counts even if the answer got lost: taking it out here has to take it out there.
+   */
   // eslint-disable-next-line svelte/prefer-svelte-reactivity
   private known = new Map<string, string | null>();
   /** Remember the server state so "changed" knows whether order/captions/removals moved. */
@@ -200,15 +203,13 @@ export class Drafts {
         d.state = 'uploading';
         d.progress = 0;
         let r: UploadResult;
+        const caption = d.caption.trim().slice(0, MEDIA_CAPTION_MAX) || null;
+        this.known.set(d.id, caption);
         try {
           r = await uploadImage(
             owner,
             ownerId,
-            {
-              id: d.id,
-              caption: d.caption.trim().slice(0, MEDIA_CAPTION_MAX) || null,
-              prepared: d.prepared,
-            },
+            { id: d.id, caption, prepared: d.prepared },
             { signal: ac.signal, onProgress: (f) => (d.progress = f) },
           );
         } catch (e) {
@@ -216,12 +217,17 @@ export class Drafts {
           // a full library or a server hiccup leaves the page ready to retry.
           const refused = e instanceof ApiError && [400, 413, 415].includes(e.status);
           d.state = refused ? 'error' : 'ready';
-          if (refused) d.error = (e as ApiError).message;
+          if (refused) {
+            d.error = (e as ApiError).message;
+            this.known.delete(d.id);
+          }
           throw e;
         }
         d.state = 'done';
         d.progress = 1;
         d.remote = r.media;
+        // An earlier try may have landed, with the caption it had then.
+        if (r.media) this.known.set(d.id, r.media.caption ?? null);
         this.latest = list = r.list;
         uploaded++;
         this.status = `Uploaded ${uploaded}.`;

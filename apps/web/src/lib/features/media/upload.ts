@@ -59,6 +59,12 @@ export function uploadImage(
   });
 }
 
+/** What to tell the coach when an upload stops. */
+export const uploadError = (err: unknown) =>
+  (err as Error).name === 'AbortError'
+    ? 'Upload cancelled.'
+    : (err as Error).message || 'Something went wrong. Try again.';
+
 /** Order, removals and captions in one call (images not mentioned are kept, after `order`). */
 export const setImages = (owner: MediaOwner, ownerId: string, ops: MediaSet) =>
   api<{ list: MediaRef[] }>(ownerPath(owner, ownerId), { method: 'PUT', body: ops });
