@@ -86,6 +86,7 @@ export const browserDeps: MatchSyncDeps = {
     });
   },
   async pendingIds(eventId) {
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- plain return value
     return new Set((await steady(() => waiting(eventId))).map((e) => e.id));
   },
 };
