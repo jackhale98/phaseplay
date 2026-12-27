@@ -50,6 +50,17 @@
   let upload = $state(false);
   /** The upload sheet (and its image code) loads only when a coach opens it. */
   let UploadSheet = $state<Component<{ open: boolean }> | null>(null);
+  let uploadDrill = $state(false);
+  let UploadDrillSheet = $state<Component<{ open: boolean }> | null>(null);
+  async function openUploadDrill() {
+    try {
+      UploadDrillSheet ??= (await import('#lib/features/media/PictureDrillSheet.svelte'))
+        .default as Component<{ open: boolean }>;
+      uploadDrill = true;
+    } catch {
+      toasts.error("You're offline. Uploading needs a connection.");
+    }
+  }
   async function openUpload() {
     try {
       UploadSheet ??= (await import('#lib/features/media/PicturePlaySheet.svelte'))
@@ -144,9 +155,14 @@
         >
       </div>
     {:else if tab === 'drills' && drillCoach}
-      <Button variant="primary" onclick={() => (newDrill = true)}
-        >{#snippet icon()}<IconPlus />{/snippet}New drill</Button
-      >
+      <div class="head-actions">
+        <Button onclick={openUploadDrill}
+          >{#snippet icon()}<IconUpload />{/snippet}Upload a drill</Button
+        >
+        <Button variant="primary" onclick={() => (newDrill = true)}
+          >{#snippet icon()}<IconPlus />{/snippet}New drill</Button
+        >
+      </div>
     {/if}
   </header>
 
@@ -270,14 +286,14 @@
       <EmptyState
         title="No drills yet"
         body={drillCoach
-          ? 'Start from a template: grids, tackle boxes, overloads and more.'
+          ? 'Start from a template (grids, tackle boxes, overloads and more), or upload photos of your own.'
           : "Your coaches haven't shared any drills yet."}
       >
         {#snippet icon()}<IconDrill />{/snippet}
-        {#snippet action()}{#if drillCoach}<Button
-              variant="primary"
-              onclick={() => (newDrill = true)}>New drill</Button
-            >{/if}{/snippet}
+        {#snippet action()}{#if drillCoach}<div class="head-actions">
+              <Button onclick={openUploadDrill}>Upload a drill</Button>
+              <Button variant="primary" onclick={() => (newDrill = true)}>New drill</Button>
+            </div>{/if}{/snippet}
       </EmptyState>
     {/if}
   {/if}
@@ -295,6 +311,7 @@
 
 {#if coach}<NewPlaySheet bind:open={newPlay} />{/if}
 {#if coach && UploadSheet}<UploadSheet bind:open={upload} />{/if}
+{#if drillCoach && UploadDrillSheet}<UploadDrillSheet bind:open={uploadDrill} />{/if}
 {#if drillCoach}<NewDrillSheet bind:open={newDrill} />{/if}
 
 <style>

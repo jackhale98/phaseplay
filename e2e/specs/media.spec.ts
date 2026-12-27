@@ -207,6 +207,85 @@ test('a photo-only drill is created with a photo and viewed', async ({ page, tea
   ).toBeVisible();
 });
 
+test('a coach uploads a drill from pictures, and sees them while running the practice', async ({
+  page,
+  team,
+  axe,
+}) => {
+  await openTeam(page, team.teamId, '/playbook?tab=drills');
+  await page.getByRole('button', { name: 'Upload a drill' }).first().click();
+  const sheet = page.getByRole('dialog', { name: 'Upload a drill' });
+  await sheet.getByRole('button', { name: 'Save drill' }).click();
+  await expect(sheet.getByText('Give the drill a name')).toBeVisible();
+  await sheet.getByLabel('Name').fill('Clear-out circuit');
+  await sheet.getByRole('button', { name: 'Save drill' }).click();
+  await expect(sheet.getByRole('alert')).toHaveText('Add at least one picture.');
+  await sheet.locator('input[type="file"]').setInputFiles([asset(1), asset(2)]);
+  await expect(sheet.getByText(/800×500 · \d+ KB/)).toHaveCount(2, { timeout: 15_000 });
+  await sheet.getByLabel('Caption for photo 1').fill('Station one');
+  await sheet.getByLabel('Category').selectOption('breakdown');
+  await sheet.getByLabel('Minutes').fill('12');
+  await sheet.getByLabel('Who can see it').selectOption('team');
+  await sheet.getByLabel('How it runs').fill('Two lines, swap after each rep.');
+  await axe(page);
+  await shot(page, 'upload-drill');
+  await sheet.getByRole('button', { name: 'Save drill' }).click();
+  await expect(page).toHaveURL(/\/drills\/[^/?]+$/, { timeout: 20_000 });
+  await expect(page.getByRole('heading', { name: 'Clear-out circuit' })).toBeVisible();
+  await expect(page.getByText('Two lines, swap after each rep.')).toBeVisible();
+  await expect(page.getByRole('button', { name: /Station one.*Open full screen/ })).toBeVisible();
+  const drillId = page.url().split('/').pop()!;
+
+  // The squad can see it, with both pictures.
+  const player = await team.join('player', 'Pia Player');
+  await openTeam(player.page, team.teamId, `/drills/${drillId}`);
+  await expect(
+    player.page.getByRole('button', { name: /Station one.*Open full screen/ }),
+  ).toBeVisible();
+
+  const planId = uuid();
+  await team.post(`/teams/${team.teamId}/plans`, {
+    id: planId,
+    title: 'Tuesday',
+    data: {
+      lanes: ['all'],
+      slots: [
+        { id: 's', blocks: [{ id: 'b', kind: 'drill', drillId, durationMin: 12, lane: 'all' }] },
+      ],
+    },
+  });
+  await openTeam(page, team.teamId, `/practice/${planId}/run`);
+  await page.getByRole('button', { name: 'Start session' }).click();
+  await page.getByRole('button', { name: 'Show photos' }).click();
+  const img = page.getByRole('button', { name: /Station one.*Open full screen/ }).locator('img');
+  await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(800);
+  await shot(page, 'run-photos');
+  await axe(page);
+  // Full screen stays open and on the same page while the clock ticks.
+  await page.getByRole('button', { name: /Station one.*Open full screen/ }).click();
+  await page.keyboard.press('ArrowRight');
+  await page.waitForTimeout(1000);
+  await expect(page.getByRole('dialog')).toContainText(/2 (of|\/) 2/);
+});
+
+test('closing the upload without pictures leaves no empty drill', async ({ page, team }) => {
+  await openTeam(page, team.teamId, '/playbook?tab=drills');
+  await page.getByRole('button', { name: 'Upload a drill' }).first().click();
+  const sheet = page.getByRole('dialog', { name: 'Upload a drill' });
+  await sheet.getByLabel('Name').fill('Half made');
+  await sheet.locator('input[type="file"]').setInputFiles([asset(1)]);
+  await expect(sheet.getByText(/800×500 · \d+ KB/)).toBeVisible({ timeout: 15_000 });
+  await page.route('**/drills/*/media', (r) =>
+    r.fulfill({ status: 500, json: { error: { code: 'internal', message: 'Upload broke' } } }),
+  );
+  await sheet.getByRole('button', { name: 'Save drill' }).click();
+  await expect(sheet.getByRole('alert')).toBeVisible();
+  await sheet.getByRole('button', { name: 'Cancel' }).click();
+  await page.reload();
+  await expect(page.getByRole('list', { name: 'Drills' })).toBeVisible();
+  await expect(page.getByRole('link', { name: /Half made/ })).toHaveCount(0);
+});
+
 test('a viewed picture play reopens offline', async ({ page, context, team }, info) => {
   const { id } = await apiPicturePlay(team, 'team', 'Field day exit');
   await openTeam(page, team.teamId, '/playbook');

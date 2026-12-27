@@ -1,5 +1,5 @@
 <!--
-  One group's drill during a live session: its coaching points and an on-demand diagram.
+  One group's drill during a live session: its coaching points and an on-demand diagram and photos.
   Split slots render one of these per group, so every group's diagram is a tap away.
 -->
 <script lang="ts">
@@ -8,6 +8,7 @@
   import { IconImage } from '#lib/icons';
   import { app } from '#lib/data/app.svelte';
   import DrillPreview from './DrillPreview.svelte';
+  import Pictures from '#lib/features/media/Pictures.svelte';
   import { fetchDrill } from './store';
 
   type Props = {
@@ -34,6 +35,10 @@
       alive = false;
     };
   });
+  const photos = $derived(drill.media);
+  const showing = $derived(
+    [drill.hasDiagram && 'diagram', photos?.length && 'photos'].filter(Boolean).join(' and '),
+  );
   const what = $derived(group ? `${group}: ${drill.title}` : drill.title);
 </script>
 
@@ -49,18 +54,18 @@
       {#each drill.coachingPoints.slice(0, 5) as p (p)}<li>{p}</li>{/each}
     </ul>
   {/if}
-  {#if drill.hasDiagram}
+  {#if showing}
     <Button variant="ghost" aria-pressed={show} onclick={() => (show = !show)}
-      >{#snippet icon()}<IconImage />{/snippet}{show ? 'Hide diagram' : 'Show diagram'}<span
-        class="sr-only">{group ? ` for ${group}` : ''}</span
-      ></Button
+      >{#snippet icon()}<IconImage />{/snippet}{show ? 'Hide' : 'Show'}
+      {showing}<span class="sr-only">{group ? ` for ${group}` : ''}</span></Button
     >
     {#if show}
-      {#if full?.id === id && full.diagram}
+      {#if !drill.hasDiagram}<!-- photos only -->{:else if full?.id === id && full.diagram}
         <DrillPreview play={full.diagram} playing label="Diagram: {what}" height="240px" />
       {:else}
         <div class="dg-sk" aria-busy="true"></div>
       {/if}
+      {#if photos?.length}<Pictures media={photos} title={drill.title} noun="photo" />{/if}
     {/if}
   {/if}
 </section>
