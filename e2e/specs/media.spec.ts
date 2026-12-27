@@ -395,16 +395,18 @@ test.describe('uploads that go wrong', () => {
       expect(row.media).toHaveLength(1);
     });
 
-    test(`leaving the page while a ${kind} is saved leaves nothing behind`, async ({
-      page,
-      team,
-    }) => {
-      await openTeam(page, team.teamId, list);
-      // Before the server has answered, and with the first picture on its way.
-      for (const at of [`**/${kind}s`, `**/${kind}s/*/media`]) {
+    for (const [when, at] of [
+      ['before the server has answered', `**/${kind}s`],
+      ['with a picture on its way', `**/${kind}s/*/media`],
+    ] as const)
+      test(`leaving the page ${when} leaves no empty ${kind}`, async ({ page, team }) => {
+        await openTeam(page, team.teamId, list);
         await openUpload(page, 'Left behind', [asset(1)]);
         let go = () => {};
         const held = new Promise<void>((r) => (go = r));
+        const sent: string[] = [];
+        page.on('request', (r) => r.method() !== 'GET' && sent.push(r.method()));
+        page.on('requestfailed', (r) => sent.push(`failed ${r.method()}`));
         let asked = false;
         await page.route(at, async (r) => {
           if (r.request().method() !== 'POST') return r.fallback();
@@ -414,20 +416,16 @@ test.describe('uploads that go wrong', () => {
         });
         await page.getByRole('button', { name: `Save ${kind}` }).click();
         await expect.poll(() => asked).toBe(true);
-        const gone = page.waitForRequest((r) => r.method() === 'DELETE');
         await page
           .locator('a[href="/schedule"]')
           .first()
           .evaluate((a: HTMLElement) => a.click());
         await expect(page).toHaveURL(/\/schedule/);
         go();
-        await gone;
+        await expect.poll(() => sent, { timeout: 10_000 }).toContain('DELETE');
         await expect.poll(() => saved(team)).not.toContain('Left behind');
         await expect(page).toHaveURL(/\/schedule/); // and isn't pulled away
-        await page.unroute(at);
-        await page.goto(list);
-      }
-    });
+      });
 
     test(`opening the sheet again doesn't pick up an earlier ${kind}'s save`, async ({
       page,

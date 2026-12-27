@@ -6,6 +6,7 @@
   import { migratePlay } from '@phaseplay/diagram/migrate';
   import { newPlay } from '@phaseplay/diagram/presets';
   import { app } from '#lib/data/app.svelte';
+  import { within } from '#lib/data/idb';
   import { sameJson } from '#lib/data/same';
   import { activeMembers } from '#lib/data/selectors';
   import EmptyState from '#lib/components/EmptyState.svelte';
@@ -161,18 +162,19 @@
     conflict = null;
     if (c) void autosave.keepMine(c.version);
   }
-  function takeTheirs() {
+  async function takeTheirs() {
     const c = conflict;
-    conflict = null;
-    if (!c?.diagram) return;
+    if (!c?.diagram) return void (conflict = null);
     try {
       const theirs = migratePlay(c.diagram);
       editor?.replace(theirs);
       current = theirs;
       server = c;
       rememberDrill(c);
-      void autosave.takeTheirs(c.version);
+      // Settled on this device before the question goes: left any sooner, it would ask again.
+      await within(autosave.takeTheirs(c.version));
     } catch {}
+    if (conflict === c) conflict = null;
   }
   async function saveCopy() {
     const c = conflict;

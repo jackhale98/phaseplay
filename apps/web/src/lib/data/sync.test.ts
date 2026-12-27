@@ -545,6 +545,26 @@ describe('storage that stops answering', () => {
     return { body: { event: event('e1', v + 1, r.body as Partial<TeamEvent>) } };
   };
 
+  it('writes a change before reading anything, so closing the app right after keeps it', async () => {
+    handler = serve;
+    const app = await start();
+    const steps: string[] = [];
+    for (const step of ['add', 'get', 'getAll'] as const) {
+      const real = IDBObjectStore.prototype[step] as (...a: unknown[]) => IDBRequest;
+      vi.spyOn(IDBObjectStore.prototype, step).mockImplementation(function (
+        this: IDBObjectStore,
+        ...a: unknown[]
+      ) {
+        if (this.name === 'outbox') steps.push(step);
+        return real.apply(this, a) as never;
+      });
+    }
+    await edit(app, { title: 'New' });
+    expect(steps[0]).toBe('add');
+    await drained();
+    expect(writes()).toHaveLength(1);
+  });
+
   it("doesn't lose an ordinary change, or call it synced before it is", async () => {
     handler = serve;
     const app = await start();
@@ -563,7 +583,7 @@ describe('storage that stops answering', () => {
     handler = serve;
     const app = await start();
     // The queue fails both times it's asked, yet turns out to hold the change.
-    const broken = vi.spyOn(IDBObjectStore.prototype, 'getAll').mockImplementation(() => {
+    const broken = vi.spyOn(IDBObjectStore.prototype, 'add').mockImplementation(() => {
       throw new DOMException('Lost', 'UnknownError');
     });
     await edit(app, { title: 'New' }, { id: 'x1' });

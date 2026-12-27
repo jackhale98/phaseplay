@@ -625,11 +625,16 @@ class AppState {
     this.adding.add(full);
     this.pending++;
     this.status = this.online ? 'pending' : 'offline';
+    let tried = false;
     try {
       await steady(async () => {
+        const again = tried;
+        tried = true;
         const tx = (await db()).transaction('outbox', 'readwrite');
-        // Safe to repeat: the first try may have been stored after all.
-        if (!(await tx.store.getAll()).some((x) => x.id === full.id)) await tx.store.add(full);
+        // Written at once: reading first leaves a moment in which closing the app loses it. Only a
+        // second try has to look, as the first may have been stored after all.
+        if (!again || !(await tx.store.getAll()).some((x) => x.id === full.id))
+          await tx.store.add(full);
         await tx.done;
       });
     } catch {
